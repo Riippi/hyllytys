@@ -1,0 +1,5 @@
+node_modules
+dist
+data/raw
+.claude/.cc-writes
+.DS_Store

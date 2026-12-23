@@ -1,0 +1,22 @@
+{
+  "name": "pori-myynninedistaja",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5188 --strictPort",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "map:fetch": "sh scripts/fetch-osm.sh",
+    "map:build": "node scripts/build-map.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/overpass": "^5.3.1",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  }
+}

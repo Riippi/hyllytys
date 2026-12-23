@@ -1,0 +1,24 @@
+# Hyllyt kuntoon, Pori!
+
+Selaimessa toimiva 3D-ajopeli: Hartwallin myynninedistäjän työpäivä Porissa. Huumorimielessä omaan käyttöön tehty prototyyppi, ei Hartwallin tai Volkswagenin tuote.
+
+    pnpm install
+    pnpm dev        # http://localhost:5188
+
+Kartta on valmiiksi muunnettuna tiedostossa `public/pori.json`. Uudelleenhaku: `pnpm map:fetch && pnpm map:build`.
+
+Kartta-aineisto © OpenStreetMapin tekijät, ODbL.
+
+| Tiedosto | Sisältö |
+|---|---|
+| `scripts/build-map.mjs` | OSM-data pelin kartaksi, puuttuvien rakennuskorkeuksien arviot |
+| `src/map.ts` | Törmäykset, tienhaku, reititys |
+| `src/city.ts` | Kaupungin 3D-geometria |
+| `src/car.ts` | Automalli, ajofysiikka, akku |
+| `src/main.ts` | Pelin kulku, kello, kauppakäynnit, lataus, kamera |
+| `src/shelf.ts` | Hyllytyspeli: tuotteet, päiväykset, hiiri ja näppäimet |
+| `src/traffic.ts` | Muu liikenne: ajolinjat, väistäminen, kolarit |
+| `src/audio.ts` | Syntetisoidut äänet ja kaupan taustamusiikki |
+| `src/hud.ts` | Mittarit ja kartat |
+
+Tasapaino: `RATE`, `SHELF_RATE`, `CHARGE_SPEEDUP`, `wear` (`main.ts`) ja `DRAIN` (`car.ts`). Ajotuntuma: `ACCEL`, `POWER`, `BRAKE`, `GRIP`, `STEER_RATE` (`car.ts`).
