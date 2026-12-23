@@ -21,6 +21,8 @@ Kartta-aineisto © OpenStreetMapin tekijät, ODbL.
 | `src/audio.ts` | Syntetisoidut äänet ja kaupan taustamusiikki |
 | `src/fighter.ts` | Tappelun nivelletyt hahmot, muay thai -otteluasento |
 | `src/fight.ts` | Tappelupeli kolarin jälkeen: tekniikat, vastustajat, tekoäly |
+| `src/surprises.ts` | Päivän yllätykset: arvonta, puhelut, vaikutus tähtiin |
+| `src/customer.ts` | Hyllyllä kysyvä asiakas ja kysymykset |
 | `src/hud.ts` | Mittarit ja kartat |
 
 Tasapaino: `RATE`, `SHELF_RATE`, `CHARGE_SPEEDUP`, `wear` (`main.ts`) ja `DRAIN` (`car.ts`). Ajotuntuma: `ACCEL`, `POWER`, `BRAKE`, `GRIP`, `STEER_RATE` (`car.ts`).

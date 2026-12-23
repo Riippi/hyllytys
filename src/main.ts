@@ -6,6 +6,7 @@ import { CityMap, type Charger } from './map';
 import { buildCity } from './city';
 import { BATTERY_KWH, Car, carModel, type Input } from './car';
 import { Sound } from './audio';
+import { DaySurprises, time, type Surprise } from './surprises';
 import { Traffic, type Vehicle } from './traffic';
 import { Fight, type FightResult } from './fight';
 import { ShelfGame } from './shelf';
@@ -82,20 +83,26 @@ async function start() {
   function startFight(v: Vehicle) {
     const [rx, rz] = [car.fz, -car.fx], a = Math.SQRT1_2;
     const dirs: [number, number][] = ([[1, 0], [-1, 0], [a, a], [a, -a], [-a, a], [-a, -a], [0, 1], [0, -1]] as const).map(([s, f]) => [rx * s + car.fx * f, rz * s + car.fz * f]);
-    mode = 'fight'; car.vx = car.vz = 0; car.slip = 0; big = false; hud.bigmap(null); hud.fight(true); fights++;
+    rammed = v; hud.call(null); mode = 'fight'; car.vx = car.vz = 0; car.slip = 0; big = false; hud.bigmap(null); hud.fight(true); fights++;
     const s = fight.challenge(v.kind, { x: (car.x + v.x) / 2, z: (car.z + v.z) / 2 }, dirs, [...Traffic.spine(v), ...[-1.8, 0, 1.8].map((k) => ({ x: car.x + car.fx * k, z: car.z + car.fz * k }))]);
     traffic.clear(s.x - s.dx * 4, s.z - s.dz * 4, 12, v);
   }
+  let rammed: Vehicle | null = null;
   fight.onDone = (r: FightResult) => {
+    if (day.busy && rammed === day.busy.car && r.won) day.freeCharger('Kuski väistyi ottelun jälkeen');
     const min = r.declined ? 10 : r.friend ? 0 : r.won ? 5 : 20;
-    mode = 'drive'; hud.fight(false); clock += min; crashT = 8; snap = true; if (r.won) wins++;
+    mode = 'drive'; hud.fight(false); clock += min; crashT = 25; snap = true; traffic.clear(car.x, car.z, 32); if (r.won) wins++;
     hud.toast(r.declined ? 'Vahinkoilmoitus täytetty, 10 min meni.' : r.friend ? 'Jaffa sovitti riidan. Aikaa ei kulunut.' : r.won ? 'Voitto! Kättely ja yhteystiedot, 5 min meni.' : 'Tuli turpaan. Toipuminen vei 20 min.', 4500);
   };
   shop.onPenalty = (m) => { clock += m; };
-  shop.onDone = ({ quality, minutes }) => {
-    const t = tasks[target]; t.done = true; t.cond = quality; mode = 'drive'; hud.shop(false); renderer.domElement.style.cursor = '';
+  shop.onDone = (res) => {
+    const { quality, minutes } = res, t = tasks[target]; day.leave(t, res, clock); t.done = true; t.cond = quality; t.saved = res.saved; mode = 'drive'; hud.shop(false); renderer.domElement.style.cursor = '';
     const nx = tasks.findIndex((t) => !t.done);
-    if (nx < 0) return report();
+    if (nx < 0) {
+      const back = tasks.findIndex((t) => t.again);
+      if (back < 0) return report();
+      hud.toast(`Kaikki kaupat kierretty. Kuorma tulee vielä kauppaan ${tasks[back].store.name} klo ${time(day.load!.until)}.`, 6000); setTarget(back); snap = true; return;
+    }
     const mood = quality === 1 ? 'Kauppias kiittää!' : quality > 0.8 ? 'Kauppias nyökkää.' : 'Kauppias kohottaa kulmiaan.';
     hud.toast(`Hylly ${Math.round(quality * 100)} %, aikaa meni ${Math.round(minutes)} min. ${mood}`, 4500); setTarget(nx); snap = true;
   };
@@ -109,12 +116,15 @@ async function start() {
     find('Prisma Mikkola', 'prisma', 'Itäkeskuksenkaari'), find('Prisma Länsi-Pori', 'prisma', 'Eteläväylä'),
   ];
   let tasks: Task[] = [], target = 0, toCharger: Charger | null = null;
-  let clock = START, mode: 'title' | 'drive' | 'visit' | 'charge' | 'fight' | 'report' = 'title';
+  let clock = START, mode: 'title' | 'drive' | 'visit' | 'charge' | 'wait' | 'fight' | 'report' = 'title';
+  let day = new DaySurprises([]), force: Surprise[] | undefined;
+  /** Odottaminen: varattu laturi tai myöhästynyt kuorma. */
+  let wait: { title: string; text: string; from: number; until: number; then: () => void } | null = null;
   let charger: Charger | null = null, charged = 0, big = false, cam = 0, warned = 1;
   const startPos = { x: 219, z: -1293 }; // Porin kauppatori
 
   const goal = () => (toCharger ? { x: toCharger.sx, z: toCharger.sz, name: `⚡ ${toCharger.name}, ${toCharger.kw} kW` } : { x: tasks[target].store.sx, z: tasks[target].store.sz, name: tasks[target].store.name });
-  const setTarget = (i: number) => { if (!tasks[i] || tasks[i].done) return; target = i; toCharger = null; applyGoal(); };
+  const setTarget = (i: number) => { if (!tasks[i] || (tasks[i].done && !tasks[i].again)) return; target = i; toCharger = null; applyGoal(); };
   const applyGoal = () => { const g = goal(); map.setGoal(g.x, g.z); beacon.position.set(g.x, 0, g.z); routeT = 0; };
   /** Pikalaturit ensin, lähin edellä. */
   const chargers = () => { const key = (c: Charger) => (c.kw >= 50 ? 0 : 1e6) + Math.hypot(c.sx - car.x, c.sz - car.z); return [...map.chargers].sort((a, b) => key(a) - key(b)); };
@@ -123,7 +133,7 @@ async function start() {
   function newDay() {
     tasks = route.map((store) => ({ store, done: false, cond: 0.6 }));
     target = 0; toCharger = null; clock = START; warned = 1; charged = 0;
-    car.kwh = BATTERY_KWH * 0.38; car.km = 0; car.bumps = 0; crash = null; crashT = 0; fights = wins = 0;
+    car.kwh = BATTERY_KWH * 0.38; car.km = 0; car.bumps = 0; crash = null; crashT = 0; day = new DaySurprises(force); wait = null; rammed = null; hud.call(null); fights = wins = 0;
     car.place(startPos.x, startPos.z); snap = true; traffic.reset(); sound.start();
     applyGoal(); mode = 'drive'; hud.screen(null); hud.show(true);
     hud.toast('Akussa on 38 %. Kaikkiin kauppoihin ei ehkä pääse ilman latausta.', 5000);
@@ -131,14 +141,15 @@ async function start() {
   function report() {
     mode = 'report'; sound.fx('fanfare'); shop.stop(); fight.abort(); hud.fight(false); hud.shop(false); hud.show(false);
     const done = tasks.filter((t) => t.done).length, over = Math.max(0, Math.round(clock - END));
+    if (day.busy) day.freeCharger('Ajoit muualle');
+    const mood = tasks.reduce((a, t) => a + (t.mood ?? 0), 0);
     const shelfAvg = tasks.reduce((a, t) => a + (t.done ? t.cond : 0), 0) / tasks.length;
-    const stars = Math.max(1, Math.min(5, Math.floor(shelfAvg * 5 + 0.25) - (over > 30 ? 1 : 0) - (car.bumps > 5 ? 1 : 0)));
+    const stars = Math.max(1, Math.min(5, Math.floor(shelfAvg * 5 + 0.25 + mood) - (over > 30 ? 1 : 0) - (car.bumps > 5 ? 1 : 0)));
     hud.screen(`<div class="card report"><h1>${done === tasks.length ? 'Pori on virkistetty!' : 'Päivä loppui kesken'}</h1><p>${'★'.repeat(stars)}${'☆'.repeat(5 - stars)}</p><dl>
       <dt>Kaupat hoidettu</dt><dd>${done} / ${tasks.length}</dd><dt>Hyllyjen kunto</dt><dd>${Math.round(shelfAvg * 100)} %</dd><dt>Kello</dt><dd>${time(clock)}</dd><dt>Ylityö</dt><dd>${over} min</dd>
-      <dt>Ajettu</dt><dd>${car.km.toFixed(1).replace('.', ',')} km</dd><dt>Ladattu</dt><dd>${Math.round(charged)} kWh</dd><dt>Kolhut</dt><dd>${car.bumps}</dd>${fights ? `<dt>Tappelut voitettu</dt><dd>${wins} / ${fights}</dd>` : ''}</dl><button>Uusi työpäivä</button></div>`);
+      <dt>Ajettu</dt><dd>${car.km.toFixed(1).replace('.', ',')} km</dd><dt>Ladattu</dt><dd>${Math.round(charged)} kWh</dd><dt>Kolhut</dt><dd>${car.bumps}</dd>${fights ? `<dt>Tappelut voitettu</dt><dd>${wins} / ${fights}</dd>` : ''}${day.log.map((l) => `<dt>${l.title}</dt><dd>${l.result}</dd>`).join('')}</dl><button>Uusi työpäivä</button></div>`);
     bindStart();
   }
-  const time = (c: number) => `${Math.floor(c / 60)}.${String(Math.floor(c % 60)).padStart(2, '0')}`;
   const bindStart = () => { const b = document.querySelector<HTMLButtonElement>('#screen button')!; b.onclick = () => { b.blur(); newDay(); }; b.focus(); };
 
   hud.screen(`<div class="card"><h1>Hyllyt kuntoon, Pori!</h1>
@@ -165,20 +176,34 @@ async function start() {
     if (e.code === 'KeyM') { big = !big; if (!big) hud.bigmap(null); }
     if (e.code === 'KeyR' && mode === 'drive') { car.rescue(); clock += 2; snap = true; hud.toast('Takaisin tielle, 2 min meni.'); }
     if (e.code === 'KeyE') action();
+    if (e.code === 'Enter' && mode === 'drive' && allDone()) report();
   });
   addEventListener('keyup', (e) => { keys.delete(e.code); fight.key(e.code, false); });
   addEventListener('blur', () => { keys.clear(); fight.release(); });
   const held = (...c: string[]) => (c.some((k) => keys.has(k)) ? 1 : 0);
 
-  const storeHere = () => tasks.findIndex((t) => !t.done && Math.hypot(t.store.sx - car.x, t.store.sz - car.z) < 14);
+  /** Kaupat on kierretty, mutta kuormaa voi vielä palata täyttämään. */
+  const allDone = () => tasks.every((t) => t.done);
+  const storeHere = () => tasks.findIndex((t) => (!t.done || t.again) && Math.hypot(t.store.sx - car.x, t.store.sz - car.z) < 14);
   const chargerHere = () => map.chargers.find((c) => Math.hypot(c.sx - car.x, c.sz - car.z) < 14);
+  function enter(i: number) {
+    const t = tasks[i], cond = day.condition(t, wear(t, clock)), saved = t.again ? t.saved : undefined;
+    target = i; toCharger = null; mode = 'visit'; big = false; hud.bigmap(null); hud.call(null); hud.shop(true);
+    shop.start(t.store, cond, { ...day.enter(t, clock), saved });
+  }
+  function charge(c: Charger) { charger = c; mode = 'charge'; sound.fx('plug'); }
   function action() {
+    if (mode === 'wait') { mode = 'drive'; wait = null; return; }
     if (mode === 'charge') { mode = 'drive'; hud.toast(`Lataus lopetettu, akussa ${Math.round(car.soc * 100)} %.`); if (toCharger === charger) { toCharger = null; applyGoal(); } return; }
     if (mode !== 'drive' || Math.abs(car.speed) > 1) return;
     const i = storeHere();
-    if (i >= 0) { target = i; toCharger = null; mode = 'visit'; big = false; hud.bigmap(null); hud.shop(true); shop.start(tasks[i].store, wear(tasks[i], clock)); return; }
+    if (i >= 0) {
+      if (tasks[i].again && day.load && clock < day.load.until) { mode = 'wait'; wait = { title: 'Odotat kuormaa', text: `Auto tulee klo ${time(day.load.until)}. Lopeta painamalla E.`, from: clock, until: day.load.until, then: () => { sound.fx('truck'); enter(i); } }; return; }
+      enter(i); return;
+    }
     const c = chargerHere();
-    if (c) { charger = c; mode = 'charge'; sound.fx('plug'); }
+    if (c && day.busy?.charger === c) { mode = 'wait'; wait = { title: 'Jonotat laturille', text: `Vapautuu klo ${time(day.busy.until)}. Lopeta painamalla E.`, from: clock, until: day.busy.until, then: () => { day.freeCharger('Odotit vuoroasi'); charge(c); } }; return; }
+    if (c) charge(c);
   }
 
   // --- silmukka ---
@@ -210,8 +235,13 @@ async function start() {
       const add = Math.min(BATTERY_KWH - car.kwh, (kw * min) / 60); car.kwh += add; charged += add; clock += min;
       hud.work({ title: `⚡ ${charger.name}`, text: `${Math.round(kw)} kW, akussa ${Math.round(car.soc * 100)} %. Lopeta painamalla E.`, f: car.soc });
       if (car.soc > 0.999) action();
+    } else if (mode === 'wait' && wait) {
+      clock = Math.min(wait.until, clock + RATE * CHARGE_SPEEDUP * dt);
+      hud.work({ title: wait.title, text: wait.text, f: (clock - wait.from) / Math.max(1, wait.until - wait.from) });
+      if (clock >= wait.until) { const w = wait; wait = null; mode = 'drive'; w.then(); }
     } else clock += RATE * dt;
-    if (mode !== 'charge') hud.work(null);
+    if (mode !== 'charge' && mode !== 'wait') hud.work(null);
+    if (mode === 'drive') surprise();
     if (clock >= 18 * 60) return report();
 
     if (car.surface === 'water') { sound.fx('splash'); car.rescue(); clock += 10; snap = true; hud.toast('Vesi on tuotteissa, ei moottoritilassa. Nosto vei 10 min.'); }
@@ -223,6 +253,20 @@ async function start() {
     }
     for (const lim of [0.2, 0.1]) if (car.soc < lim && warned > lim) { warned = lim; sound.fx('low'); hud.toast(`Akkua ${Math.round(lim * 100)} %. Paina L, niin navigoin pikalaturille.`, 4500); }
     if (car.soc > 0.25) warned = 1;
+  }
+
+  function surprise() {
+    const c = day.update(clock, tasks, target, car.x, car.z);
+    if (c) { sound.fx('ring'); hud.call(c); }
+    if (day.busy && clock >= day.busy.until) { const n = day.busy.charger.name; day.freeCharger('Vapautui itsestään'); hud.toast(`Laturi vapautui: ${n}.`); }
+    if (day.kinds.has('busy') && car.soc < 0.75) {
+      // Pikalaturi, jolle ollaan menossa tai jolle pysähdytään
+      const ch = map.chargers.find((c) => c.kw >= 50 && Math.hypot(c.sx - car.x, c.sz - car.z) < (toCharger === c ? 260 : Math.abs(car.speed) < 1 ? 14 : 0));
+      if (ch) {
+        const p = map.bay(ch), b = day.occupy(ch, clock, traffic.park(p.car.x, p.car.z, p.yaw));
+        sound.fx('ring'); hud.call({ who: 'Lataussovellus', text: `${ch.name} on varattu. Arvio: vapautuu klo ${time(b.until)}. L näyttää seuraavan laturin.`, go: -1 });
+      }
+    }
   }
 
   function render(dt: number) {
@@ -255,13 +299,13 @@ async function start() {
     if (Math.abs(fov - camera.fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
 
     // Aurinko kiertää idästä lounaaseen
-    const day = (clock - START) / (END - START), az = (100 + day * 135) * (Math.PI / 180), el = 0.45 + Math.sin(Math.min(1, day) * Math.PI) * 0.4;
+    const sunT = (clock - START) / (END - START), az = (100 + sunT * 135) * (Math.PI / 180), el = 0.45 + Math.sin(Math.min(1, sunT) * Math.PI) * 0.4;
     sun.position.set(car.x + Math.sin(az) * Math.cos(el) * 200, Math.sin(el) * 200, car.z - Math.cos(az) * Math.cos(el) * 200);
     sun.target.position.set(car.x, 0, car.z);
     city.update(car.x, car.z);
     ring.scale.setScalar(1 + Math.sin(t * 3) * 0.08);
 
-    for (const t of tasks) if (!t.done) t.cond = wear(t, clock);
+    for (const t of tasks) if (!t.done) t.cond = day.condition(t, wear(t, clock));
     routeT -= dt;
     if (!idle && routeT <= 0) {
       routeT = 0.4; cur = map.route(car.x, car.z, car.fx, car.fz); drawLine(cur?.p ?? null);
@@ -272,11 +316,11 @@ async function start() {
       const view: View = { x: car.x, z: car.z, yaw: car.yaw, kmh: Math.abs(v) * 3.6, soc: car.soc, kw: car.power, clock, street, limit, route: cur?.p ?? null, left: cur?.len ?? 0, goal: goal(), tasks, target: toCharger ? -1 : target };
       hud.update(view); if (big) hud.bigmap(view);
       const i = storeHere(), c = chargerHere();
-      hud.prompt(mode !== 'drive' ? null : i >= 0 ? (Math.abs(v) > 1 ? 'Pysäköi tähän' : '<kbd>E</kbd> Laita hylly kuntoon') : c ? (Math.abs(v) > 1 ? 'Pysähdy laturille' : `<kbd>E</kbd> Lataa (${c.kw <= 22 ? 11 : Math.min(135, c.kw)} kW)`) : null);
+      hud.prompt(mode !== 'drive' ? null : i >= 0 ? (Math.abs(v) > 1 ? 'Pysäköi tähän' : tasks[i].again ? (clock < (day.load?.until ?? 0) ? '<kbd>E</kbd> Odota kuormaa' : '<kbd>E</kbd> Täytä kuorma hyllyyn') : '<kbd>E</kbd> Laita hylly kuntoon') : allDone() ? '<kbd>Enter</kbd> Lopeta työpäivä' : c && day.busy?.charger === c ? (Math.abs(v) > 1 ? 'Laturi varattu' : `<kbd>E</kbd> Jonota klo ${time(day.busy.until)} asti`) : c ? (Math.abs(v) > 1 ? 'Pysähdy laturille' : `<kbd>E</kbd> Lataa (${c.kw <= 22 ? 11 : Math.min(135, c.kw)} kW)`) : null);
     }
     beacon.visible = line.visible = traffic.group.visible = !idle;
     const near = traffic.list.map((o) => ({ d: Math.hypot(o.x - car.x, o.z - car.z), pan: panOf(o.x, o.z), v: o.v, big: o.kind === 3 })).filter((o) => o.d < 60).sort((a, b) => a.d - b.d);
-    sound.frame(mode === 'drive' || mode === 'charge' ? { speed: v, power: car.power, slip: car.slip, soft: car.surface === 'soft' } : null, near, mode === 'charge', mode === 'visit' && !shop.paused ? 'shop' : mode === 'fight' && fight.phase !== 'challenge' ? 'fight' : null);
+    sound.frame(mode === 'drive' || mode === 'charge' || mode === 'wait' ? { speed: v, power: car.power, slip: car.slip, soft: car.surface === 'soft' } : null, near, mode === 'charge', mode === 'visit' && !shop.paused ? 'shop' : mode === 'fight' && fight.phase !== 'challenge' ? 'fight' : null);
     if (mode === 'fight') { beacon.visible = line.visible = false; renderer.render(scene, fight.camera); }
     else if (mode === 'visit') { shop.update(dt); renderer.render(shop.scene, shop.camera); } else renderer.render(scene, camera);
   }
@@ -296,7 +340,7 @@ async function start() {
 
   car.place(startPos.x, startPos.z);
   renderer.setAnimationLoop((now) => { const dt = Math.min(0.05, Math.max(0.0001, (now - last) / 1000)); last = now; tick(dt); render(dt); });
-  if (import.meta.env.DEV) Object.assign(window, { game: { shop, fight, traffic, sound, car, map, keys, renderer, tick, render, city, get state() { return { mode, clock, target, tasks, cur, charger, toCharger }; } } });
+  if (import.meta.env.DEV) Object.assign(window, { game: { shop, fight, traffic, sound, car, map, keys, renderer, tick, render, city, get state() { return { mode, clock, target, tasks, cur, charger, toCharger, day, wait }; }, set surprises(s: Surprise[] | undefined) { force = s; }, set clock(c: number) { clock = c; } } });
 }
 
 function canvasSky() {

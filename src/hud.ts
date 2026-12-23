@@ -1,4 +1,5 @@
 import { CHAIN } from './city';
+import type { Saved } from './shelf';
 import { AREA, type CityMap, type Store } from './map';
 
 const SCALE = 0.3; // karttakuvan pikseliä / metri
@@ -29,7 +30,15 @@ export function drawMapImage(map: CityMap) {
 }
 
 /** cond: hyllyn kunto 0–1 nyt, käynnin jälkeen saavutettu kunto. */
-export interface Task { store: Store; done: boolean; cond: number }
+export interface Task {
+  store: Store; done: boolean; cond: number;
+  note?: { text: string; bad?: boolean };
+  /** Kauppiaan mieliala tähtinä. */
+  mood?: number;
+  /** Hoidettu, mutta puuttuva kuorma kannattaa käydä täyttämässä. */
+  again?: boolean;
+  saved?: Saved[];
+}
 export interface View {
   x: number; z: number; yaw: number; kmh: number; soc: number; kw: number; clock: number; street: string; limit: number;
   route: number[] | null; left: number; goal: { x: number; z: number; name: string }; tasks: Task[]; target: number;
@@ -47,7 +56,7 @@ export class Hud {
       <div id="hud" hidden>
         <section id="tasks" class="sign"><h2>Päivän kierros <small>hyllyn kunto</small></h2><ol></ol><p class="hint"><kbd>1</kbd>–<kbd>5</kbd> kohde, <kbd>L</kbd> pikalaturi</p></section>
         <section id="clock" class="sign"><b></b><i><s></s></i><span></span></section>
-        <button id="snd"></button>
+        <button id="snd"></button><section id="call" hidden><h2></h2><p></p><span></span></section>
         <section id="nav" class="sign"><b></b><span></span></section>
         <canvas id="mini" width="440" height="440"></canvas>
         <section id="dash"><div id="limit"></div><div id="speed"><b>0</b><span>km/h</span></div>
@@ -69,6 +78,12 @@ export class Hud {
   show(on: boolean) { $('#hud').hidden = !on; }
   screen(html: string | null) { const s = $('#screen'); s.innerHTML = html ?? ''; s.hidden = html === null; }
   toast(t: string, ms = 3200) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(this.toastT); this.toastT = window.setTimeout(() => e.classList.remove('on'), ms); }
+  private callT = 0;
+  call(c: { who: string; text: string; go: number } | null) {
+    const e = $('#call'); clearTimeout(this.callT); e.hidden = !c; if (!c) return;
+    $('#call h2').textContent = c.who; $('#call p').textContent = c.text; $('#call span').innerHTML = c.go >= 0 ? `<kbd>${c.go + 1}</kbd> Navigoi sinne` : '';
+    e.classList.remove('ring'); void e.offsetWidth; e.classList.add('ring'); this.callT = window.setTimeout(() => { e.hidden = true; }, 12000);
+  }
   prompt(html: string | null) { const p = $('#prompt'); p.hidden = html === null; if (html !== null && p.innerHTML !== html) p.innerHTML = html; }
   work(w: { title: string; text: string; f: number } | null) {
     $('#work').hidden = !w;
@@ -91,10 +106,10 @@ export class Hud {
     $('#street').textContent = v.street;
     $('#nav b').textContent = v.goal.name;
     $('#nav span').textContent = v.left ? (v.left > 950 ? `${(v.left / 1000).toFixed(1).replace('.', ',')} km` : `${Math.round(v.left / 10) * 10} m`) : '';
-    const key = v.target + v.tasks.map((t) => +t.done + ':' + Math.round(t.cond * 20)).join();
+    const key = v.target + v.tasks.map((t) => +t.done + ':' + Math.round(t.cond * 20) + (t.note?.text ?? '')).join();
     if (key !== this.listKey) {
       this.listKey = key;
-      $('#tasks ol').innerHTML = v.tasks.map((t, i) => `<li data-i="${i}" class="${t.done ? 'done' : ''} ${i === v.target ? 'on' : ''}"><em style="background:${CHAIN[t.store.chain].bg}">${t.done ? '✓' : i + 1}</em><div>${t.store.name}<small>${t.store.addr}</small></div><span class="${t.cond < 0.4 ? 'bad' : ''}">${Math.round(t.cond * 20) * 5} %</span></li>`).join('');
+      $('#tasks ol').innerHTML = v.tasks.map((t, i) => `<li data-i="${i}" class="${t.done && !t.again ? 'done' : ''} ${i === v.target ? 'on' : ''}"><em style="background:${CHAIN[t.store.chain].bg}">${t.done ? '✓' : i + 1}</em><div>${t.store.name}<small class="${t.note ? (t.note.bad ? 'note bad' : 'note') : ''}">${t.note?.text ?? t.store.addr}</small></div><span class="${t.cond < 0.4 ? 'bad' : ''}">${Math.round(t.cond * 20) * 5} %</span></li>`).join('');
     }
     if (++this.frame % 3 === 0) this.drawMini(v);
   }

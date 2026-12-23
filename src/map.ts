@@ -184,6 +184,15 @@ export class CityMap {
       side(ax, az, bx, bz, x0, z0) > 0 !== side(ax, az, bx, bz, x1, z1) > 0 && side(x0, z0, x1, z1, ax, az) > 0 !== side(x0, z0, x1, z1, bx, bz) > 0);
   }
 
+  /** Latauspaikka: tolppa ja auton paikka sen vieressä, poissa ajoradalta. */
+  bay(c: Charger) {
+    const d = Math.hypot(c.x - c.sx, c.z - c.sz) || 1, ux = (c.x - c.sx) / d, uz = (c.z - c.sz) / d;
+    const at = (r: number) => ({ x: c.sx + ux * r, z: c.sz + uz * r });
+    let r = Math.min(d, 4.5);
+    for (; r < d; r += 0.25) { const p = at(r - 1.6), n = this.nearestRoad(p.x, p.z, 25, { main: true }); if (!n || n.d - n.seg.road.w / 2 > 1) break; }
+    return { post: at(r), car: at(r - 1.6), yaw: Math.atan2(-uz, ux) };
+  }
+
   // --- reititys: Dijkstra maalista taaksepäin, joten uudelleenreititys on ilmainen ---
   setGoal(x: number, z: number) {
     const n = this.nodeX.length;

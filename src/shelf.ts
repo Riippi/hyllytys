@@ -2,10 +2,12 @@
 import * as THREE from 'three';
 import { canvasTex, CHAIN } from './city';
 import type { Store } from './map';
+import { customerLook, customerPose, question, type Question } from './customer';
+import { Rig } from './fighter';
 
 interface Product { id: string; lines: string[]; bg: string; fg: string; band: string; kind: 'can' | 'bottle'; price: string; liquid?: string; cap?: string }
 /** Etiketit ovat omia pelkistettyjä piirroksia, eivät oikeita tuotekuvia. */
-const PRODUCTS: Product[] = [
+export const PRODUCTS: Product[] = [
   { id: 'ED', lines: ['ED'], bg: '#15171a', fg: '#b8f000', band: '#b8f000', kind: 'can', price: '1,79' },
   { id: 'Pommac', lines: ['Pommac'], bg: '#efe0b4', fg: '#6b3f12', band: '#b98a2c', kind: 'can', price: '1,49' },
   { id: 'Long Drink', lines: ['Original', 'Long', 'Drink'], bg: '#dfe6ec', fg: '#1b4f9c', band: '#1b4f9c', kind: 'can', price: '2,89' },
@@ -21,7 +23,7 @@ const EXPIRED = ['28.5.', '2.6.', '5.6.', '8.6.', '9.6.', '10.6.', '11.6.'];
 const FRESH = ['14.6.', '17.6.', '21.6.', '30.6.', '2.7.', '9.7.', '1.8.'];
 const JUNK = ['kola', 'banaani', 'sinappi'] as const;
 
-type Kind = 'ok' | 'empty' | 'turned' | 'wrong' | 'expired' | 'fresh';
+type Kind = 'rival' | 'ok' | 'empty' | 'turned' | 'wrong' | 'expired' | 'fresh';
 interface Slot { row: number; col: number; want: number; kind: Kind; x: number; y: number; item: THREE.Group | null }
 interface Anim { o: THREE.Object3D; t: number; dur: number; f: (k: number) => void; end?: () => void }
 
@@ -90,7 +92,19 @@ function dateTag(text: string) {
   return new THREE.Mesh(GEO.tag, m);
 }
 
-export interface ShelfResult { quality: number; minutes: number }
+export interface Saved { want: number; kind: Kind }
+export interface ShelfOptions {
+  /** Tuote, jonka kaikki paikat ovat tyhjiä. */
+  gone?: number;
+  /** Tuote puuttuu rullakosta, kunnes left minuuttia on kulunut. */
+  late?: { product: number; left: number; at: string };
+  /** Kilpailija on vallannut yhden hyllyrivin. */
+  rival?: boolean;
+  ask?: boolean;
+  /** Aiemman käynnin jäljiltä jäänyt hylly. */
+  saved?: Saved[];
+}
+export interface ShelfResult { quality: number; minutes: number; missing: number; rivals: number | null; asked: boolean | null; saved: Saved[] }
 
 export class ShelfGame {
   readonly scene = new THREE.Scene();
@@ -103,13 +117,16 @@ export class ShelfGame {
   onDone: (r: ShelfResult) => void = () => {};
   /** Virheestä menee peliminuutteja. */
   onPenalty: (min: number) => void = () => {};
-  onSound: (k: 'can' | 'bottle' | 'turn' | 'remove' | 'error' | 'done' | 'click') => void = () => {};
+  onSound: (k: 'can' | 'bottle' | 'turn' | 'remove' | 'error' | 'done' | 'click' | 'ask' | 'truck') => void = () => {};
 
   private root = new THREE.Group();
   private anims: Anim[] = [];
   private hover: THREE.Mesh;
   private cursor = -1;
-  private drag = false;
+  private drag: Kind | false = false;
+  private opt: ShelfOptions = {};
+  private asking: { t: number; q: Question; rig: Rig; order: string[]; open: boolean; gone: number } | null = null;
+  private asked: boolean | null = null;
   private cols = 9;
   private seenIntro = false;
   private el: HTMLElement;
@@ -128,7 +145,7 @@ export class ShelfGame {
     this.el = document.createElement('div'); this.el.id = 'shop'; this.el.hidden = true; parent.append(this.el);
     this.el.innerHTML = `
       <section id="shopbar" class="sign"><div><h2></h2><p>Tänään on <b>${TODAY}</b></p></div><div id="cond"><div class="row"><span>Hyllyn kunto</span><b></b></div><i><s></s></i></div><ul></ul></section>
-      <div id="shopmsg"></div>
+      <div id="shopmsg"></div><section id="ask" class="sign" hidden><h2></h2><div></div></section>
       <div id="crates"></div>
       <div id="intro" class="sign" hidden><h2>Laita hylly kuntoon</h2><ol>
         <li><b>Täytä tyhjät paikat.</b> Valitse tuote alhaalta ja klikkaa tai vedä. Hintalappu kertoo, mikä tuote kuuluu mihin.</li>
@@ -140,12 +157,13 @@ export class ShelfGame {
       const b = (e.target as HTMLElement).closest('button'); if (!b) return;
       b.blur(); if (b.dataset.i) { this.select(Number(b.dataset.i)); this.onSound('click'); } else this.finish();
     });
-    view.addEventListener('pointerdown', (e) => { if (!this.active || this.paused || e.button) return; this.cursor = this.pick(e); this.drag = true; if (this.cursor >= 0) this.act(this.cursor); });
+    this.q('#ask').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest('button'); if (b) this.answer(Number(b.dataset.a)); });
+    view.addEventListener('pointerdown', (e) => { if (!this.active || this.paused || e.button) return; this.cursor = this.pick(e); this.drag = this.slots[this.cursor]?.kind ?? 'ok'; if (this.cursor >= 0) this.act(this.cursor); });
     view.addEventListener('pointermove', (e) => {
       if (!this.active || this.paused) return;
       this.cursor = this.pick(e);
       const s = this.slots[this.cursor];
-      if (this.drag && s?.kind === 'empty' && s.want === this.hand) this.act(this.cursor);
+      if (this.drag === 'rival' ? s?.kind === 'rival' : this.drag && s?.kind === 'empty' && s.want === this.hand) this.act(this.cursor);
     });
     addEventListener('pointerup', () => { this.drag = false; });
     addEventListener('pointercancel', () => { this.drag = false; });
@@ -153,16 +171,24 @@ export class ShelfGame {
   private q<T extends HTMLElement = HTMLElement>(s: string) { return this.el.querySelector(s) as T; }
 
   /** condition 0–1: osuus paikoista, jotka ovat valmiiksi kunnossa. */
-  start(store: Store, condition: number) {
+  start(store: Store, condition: number, opt: ShelfOptions = {}) {
+    this.opt = opt; this.asked = null; this.dropCustomer();
     this.active = true; this.minutes = 0; this.anims = []; this.cursor = -1; this.drag = false;
     this.root.clear(); this.q('#shopmsg').className = '';
     this.cols = store.big && /prisma|citymarket/i.test(store.name) ? 10 : 8;
     this.build(store);
-    const bad = shuffle(this.slots.map((_, i) => i));
+    let bad = shuffle(this.slots.map((_, i) => i));
     let left = Math.round(this.slots.length * (1 - condition));
+    const claim = (kind: Kind, on: (s: Slot) => boolean) => { bad = bad.filter((i) => { const s = this.slots[i]; if (!on(s)) return true; s.kind = kind; left--; return false; }); };
+    if (opt.saved) { opt.saved.forEach((v, i) => { this.slots[i].kind = v.kind; }); bad = []; left = 0; }
+    else {
+      if (opt.gone !== undefined) claim('empty', (s) => s.want === opt.gone);
+      if (opt.rival) { const row = rnd(3); claim('rival', (s) => s.row === row); }
+      left = Math.max(4, left);
+    }
     const take = (n: number, k: Kind) => { for (; n > 0 && left > 0; n--) { const i = bad.pop(); if (i === undefined) return; this.slots[i].kind = k; left--; } };
     const total = left;
-    take(Math.max(1, Math.round(total * 0.2)), 'turned'); take(Math.max(1, Math.round(total * 0.16)), 'wrong'); take(Math.max(1, Math.round(total * 0.14)), 'expired');
+    if (!opt.saved) take(Math.max(1, Math.round(total * 0.2)), 'turned'); take(Math.max(1, Math.round(total * 0.16)), 'wrong'); take(Math.max(1, Math.round(total * 0.14)), 'expired');
     // Tyhjät paikat vierekkäin, kuten oikeasti loppuun myydyllä tuotteella
     while (left > 0 && bad.length) {
       const i = bad.pop()!; this.slots[i].kind = 'empty'; left--;
@@ -173,14 +199,32 @@ export class ShelfGame {
     for (const s of this.slots) this.fill(s);
     this.q('h2').textContent = store.name;
     this.q('#crates').innerHTML = PRODUCTS.map((p, i) => `<button data-i="${i}" style="--c:${p.bg};--t:${p.fg}"><kbd>${i + 1}</kbd><em></em>${p.id}</button>`).join('') + '<button class="done"><kbd>E</kbd>Valmis, jatka matkaa</button>';
-    this.select(this.slots.find((s) => s.kind === 'empty')?.want ?? 0);
+    this.select(this.slots.find((s) => s.kind === 'empty' && s.want !== opt.late?.product)?.want ?? 0); this.crate();
+    if (opt.ask) this.asking = { t: -(3 + Math.random() * 4), q: null as unknown as Question, rig: null as unknown as Rig, order: [], open: false, gone: 0 };
     this.el.hidden = false; this.paused = !this.seenIntro; this.q('#intro').hidden = this.seenIntro;
     if (this.paused) this.q('#intro button').focus();
-    this.resize(); this.refresh();
+    this.resize(); this.refresh(); if (!this.paused) this.greet();
   }
-  private dismissIntro() { this.seenIntro = true; this.paused = false; this.q('#intro').hidden = true; (document.activeElement as HTMLElement)?.blur(); }
-  stop() { this.active = false; this.el.hidden = true; }
-  finish() { if (!this.active || this.paused) return; const r = { quality: this.quality, minutes: this.minutes }; this.stop(); this.onDone(r); }
+  /** Kertoo heti, jos hyllyssä on jotain poikkeavaa. */
+  private greet() {
+    if (this.opt.rival) this.say('Kilpailija on vallannut hyllyrivin! Klikkaa tai vedä Kolat pois.', true);
+    else if (this.late) this.say(`${PRODUCTS[this.late.product].id} puuttuu rullakosta. Kuorma tulee klo ${this.late.at}.`, true);
+  }
+  /** Vielä saapumaton kuorma. */
+  private get late() { const l = this.opt.late; return l && this.minutes < l.left ? l : null; }
+  private crate() {
+    const l = this.opt.late; if (!l) return;
+    const b = this.q(`#crates [data-i="${l.product}"]`), off = !!this.late, id = PRODUCTS[l.product].id;
+    b.classList.toggle('off', off); b.lastChild!.textContent = off ? `${id} klo ${l.at}` : id;
+  }
+  private dismissIntro() { this.seenIntro = true; this.paused = false; this.q('#intro').hidden = true; (document.activeElement as HTMLElement)?.blur(); this.greet(); }
+  stop() { this.active = false; this.dropCustomer(); this.el.hidden = true; }
+  finish() { if (!this.active || this.paused) return; 
+    // Kesken jäänyt kysymys jättää asiakkaan ihmettelemään
+    if (this.asking?.open) this.asked = false;
+    const r: ShelfResult = { quality: this.quality, minutes: this.minutes, rivals: this.opt.rival ? this.count('rival') : null, asked: this.asked, saved: this.slots.map((s) => ({ want: s.want, kind: s.kind })),
+      missing: this.slots.filter((s) => s.want === this.opt.gone && s.kind === 'empty').length };
+    this.stop(); this.onDone(r); }
 
   get quality() { return this.slots.filter((s) => s.kind === 'ok' || s.kind === 'fresh').length / this.slots.length; }
   count(k: Kind) { return this.slots.filter((s) => s.kind === k).length; }
@@ -212,7 +256,8 @@ export class ShelfGame {
     for (let row = 0; row < 3; row++) {
       const y = ROW_Y[row];
       box(W + 0.1, 0.09, 1.5, white, 0, y - 0.045, -0.2);
-      const order = shuffle([0, 1, 2].map((i) => i + row * 3)), size = [0, 1, 2].map((i) => Math.floor(W / 3) + (i < W % 3 ? 1 : 0));
+      const old = this.opt.saved?.slice(row * W, (row + 1) * W).map((s) => s.want);
+      const order = old ? [...new Set(old)] : shuffle([0, 1, 2].map((i) => i + row * 3)), size = [0, 1, 2].map((i) => Math.floor(W / 3) + (i < W % 3 ? 1 : 0));
       let col = 0;
       order.forEach((want, k) => {
         const n = size[k], p = PRODUCTS[want], cx = -W / 2 + col + n / 2;
@@ -231,7 +276,11 @@ export class ShelfGame {
     if (s.kind === 'empty') return;
     const g = new THREE.Group();
     let shown = s.want;
-    if (s.kind === 'wrong') {
+    if (s.kind === 'rival') {
+      g.add(junkMesh('kola')); const b = junkMesh('kola'); b.position.z = -0.72; g.add(b);
+      const f = new THREE.Mesh(new THREE.PlaneGeometry(0.94, 0.31), mat('kolalappu', () => new THREE.MeshBasicMaterial({ map: canvasTex(188, 62, (c) => { c.fillStyle = '#d3122a'; c.fillRect(0, 0, 188, 62); c.fillStyle = '#ffe600'; c.font = '900 40px "Overpass Variable", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('KOLA!', 94, 34); }) })));
+      f.position.set(0, -0.16, 0.54); g.add(f);
+    } else if (s.kind === 'wrong') {
       const other = rnd(2) ? -1 : (Math.floor(s.want / 3) * 3 + ((s.want % 3) + 1 + rnd(2)) % 3);
       g.add(other < 0 ? junkMesh(JUNK[rnd(3)]) : productMesh(other)); shown = other;
     } else g.add(productMesh(s.want));
@@ -240,7 +289,7 @@ export class ShelfGame {
       const t = dateTag(s.kind === 'expired' ? EXPIRED[rnd(EXPIRED.length)] : FRESH[rnd(FRESH.length)]);
       t.position.set(0, PRODUCTS[s.want].kind === 'can' ? 0.2 : 0.2, 0.42); g.add(t);
     }
-    if (s.kind !== 'wrong') { const b = productMesh(shown); b.position.z = -0.72; if (s.kind !== 'turned') g.add(b); }
+    if (s.kind !== 'wrong' && s.kind !== 'rival') { const b = productMesh(shown); b.position.z = -0.72; if (s.kind !== 'turned') g.add(b); }
     g.position.set(s.x, s.y, 0.05); s.item = g; this.root.add(g);
     if (slide) this.anims.push({ o: g, t: 0, dur: 0.16, f: (k) => { g.position.z = 0.05 + (1 - k) * 1.6; g.position.y = s.y + (1 - k) * 0.3; } });
   }
@@ -261,7 +310,8 @@ export class ShelfGame {
   key(code: string) {
     if (!this.active) return;
     if (this.paused) { if (code === 'KeyE') this.dismissIntro(); return; }
-    if (/^Digit[1-9]$/.test(code)) this.select(Number(code[5]) - 1);
+    if (this.asking?.open && /^Key[ABC]$/.test(code)) this.answer(code.charCodeAt(3) - 65);
+    else if (/^Digit[1-9]$/.test(code)) this.select(Number(code[5]) - 1);
     else if (code === 'KeyE') this.finish();
     else if (code === 'Space') { if (this.cursor >= 0) this.act(this.cursor); }
     else if (code.startsWith('Arrow')) {
@@ -275,7 +325,8 @@ export class ShelfGame {
     if (!s) return;
     const it = s.item, was = s.kind;
     if (s.kind === 'empty') {
-      if (s.want === this.hand) { s.kind = 'ok'; this.fill(s, true); this.onSound(PRODUCTS[s.want].kind); }
+      if (this.late?.product === s.want) this.say(`${PRODUCTS[s.want].id} tulee vasta klo ${this.late.at}. Täytä muut paikat ensin.`);
+      else if (s.want === this.hand) { s.kind = 'ok'; this.fill(s, true); this.onSound(PRODUCTS[s.want].kind); }
       else this.fail(`Tähän kuuluu ${PRODUCTS[s.want].id}, kädessä on ${PRODUCTS[this.hand].id}.`);
     } else if (s.kind === 'turned' && it) {
       this.onSound('turn'); s.kind = 'ok'; const r0 = it.rotation.y;
@@ -290,6 +341,30 @@ export class ShelfGame {
     if (this.quality === 1 && s.kind !== 'empty' && s.kind !== was) this.onSound('done');
     if (this.quality === 1) this.say('Hylly on täydessä kunnossa! Paina E, niin matka jatkuu.');
   }
+
+  // --- asiakas ---
+  private dropCustomer() { if (this.asking?.rig) this.asking.rig.dispose(); this.asking = null; this.q('#ask').hidden = true; }
+  private customer(dt: number) {
+    const a = this.asking; if (!a || this.paused) return;
+    a.t += dt; if (a.t < 0) return;
+    const stand = this.cols / 2 + 1.15;
+    if (!a.rig) { a.rig = new Rig(customerLook(), -1); a.rig.root.scale.multiplyScalar(2.9); this.scene.add(a.rig.root); a.t = 0; }
+    const walk = a.gone ? Math.max(0, a.t - a.gone) * 3.4 : Math.max(0, 5 - a.t * 3.4), moving = a.gone > 0 || walk > 0;
+    a.rig.root.position.set(stand + walk, 0, 1.6); a.rig.root.rotation.y = a.gone ? Math.PI : moving ? 0 : 0.7; a.rig.apply(customerPose(a.t, moving));
+    if (!moving && !a.open && !a.q) {
+      const shelf = PRODUCTS.map((p, i) => ({ id: p.id, price: p.price, row: Math.floor(i / 3) }));
+      a.q = question(shelf, TODAY, EXPIRED[rnd(EXPIRED.length)], FRESH[rnd(FRESH.length)]); a.order = shuffle([a.q.right, ...a.q.wrong]); a.open = true; this.onSound('ask');
+      this.q('#ask h2').textContent = `”${a.q.q}”`; this.q('#ask div').innerHTML = a.order.map((o, i) => `<button data-a="${i}"><kbd>${'ABC'[i]}</kbd>${o}</button>`).join(''); this.q('#ask').hidden = false;
+    }
+    if (a.open && a.t > 22) this.reply(false, 'Asiakas kyllästyi odottamaan.');
+    if (a.gone && a.t - a.gone > 3) this.dropCustomer();
+  }
+  private answer(i: number) { const a = this.asking; if (!a?.open || !a.order[i]) return; const ok = a.order[i] === a.q.right; this.reply(ok, ok ? a.q.good : a.q.bad); }
+  private reply(ok: boolean, text: string) {
+    const a = this.asking!; a.open = false; a.gone = a.t; this.asked = ok; this.q('#ask').hidden = true;
+    if (ok) { this.onSound('done'); this.say(`${text} Kauppias kuuli ja hymyilee.`); }
+    else { this.onSound('error'); this.minutes += 3; this.onPenalty(3); this.say(`${text} −3 min`, true); }
+  }
   private fail(t: string) { this.onSound('error'); this.minutes += 1; this.onPenalty(1); this.say(t + ' −1 min', true); }
   private say(t: string, bad = false) {
     const m = this.q('#shopmsg'); m.textContent = t; m.className = bad ? 'on bad' : 'on';
@@ -299,7 +374,7 @@ export class ShelfGame {
   private refresh() {
     const q = Math.round(this.quality * 100);
     this.q('#cond b').textContent = `${q} %`; this.q('#cond s').style.width = `${q}%`;
-    this.q('ul').innerHTML = ([['Tyhjiä', 'empty'], ['Väärin päin', 'turned'], ['Vääriä', 'wrong'], ['Vanhentuneita', 'expired']] as const)
+    this.q('ul').innerHTML = ([['Tyhjiä', 'empty'], ['Väärin päin', 'turned'], ['Vääriä', 'wrong'], ['Vanhentuneita', 'expired'], ...(this.opt.rival ? [['Kilpailijan', 'rival'] as const] : [])] as const)
       .map(([t, k]) => { const n = this.count(k); return `<li class="${n ? '' : 'done'}"><b>${n || '✓'}</b>${t}</li>`; }).join('');
     this.q('#crates .done').classList.toggle('ready', q === 100);
   }
@@ -309,13 +384,15 @@ export class ShelfGame {
     const avail = Math.max(160, h - top - bottom), t = Math.tan((this.camera.fov * Math.PI) / 360);
     const visH = Math.max((TOP + 0.15) * (h / avail), ((this.cols + 0.7) * h) / w);
     const dist = visH / 2 / t;
-    this.q('#shopmsg').style.bottom = `${bottom + 14}px`;
+    this.q('#shopmsg').style.bottom = this.q('#ask').style.bottom = `${bottom + 14}px`;
     this.camera.aspect = w / h;
     this.camera.position.set(0, TOP / 2 + (((top + avail / 2) / h) - 0.5) * visH, dist + 0.4);
     this.camera.rotation.set(0, 0, 0); this.camera.updateProjectionMatrix();
   }
 
   update(dt: number) {
+    this.customer(dt);
+    if (this.opt.late && !this.late) { this.say(`Kuorma saapui! ${PRODUCTS[this.opt.late.product].id} on nyt rullakossa.`); this.onSound('truck'); const l = this.opt.late; this.opt.late = { ...l, left: -1 }; this.crate(); this.opt = { ...this.opt, late: undefined }; }
     for (const a of this.anims) { a.t += dt; const k = Math.min(1, a.t / a.dur); a.f(k); if (k >= 1) a.end?.(); }
     this.anims = this.anims.filter((a) => a.t < a.dur);
     const s = this.slots[this.cursor];

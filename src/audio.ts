@@ -1,5 +1,5 @@
 /** Kaikki äänet syntetisoidaan Web Audiolla; äänitiedostoja ei ole. */
-type Fx = 'can' | 'bottle' | 'turn' | 'remove' | 'error' | 'done' | 'thud' | 'crash' | 'plug' | 'low' | 'splash' | 'fanfare' | 'click' | 'whoosh' | 'punch' | 'kick' | 'block' | 'bell' | 'fall' | 'open' | 'win' | 'lose';
+type Fx = 'can' | 'bottle' | 'turn' | 'remove' | 'error' | 'done' | 'thud' | 'crash' | 'plug' | 'low' | 'splash' | 'fanfare' | 'click' | 'whoosh' | 'punch' | 'kick' | 'block' | 'bell' | 'fall' | 'open' | 'win' | 'lose' | 'ring' | 'ask' | 'truck';
 export type Music = 'shop' | 'fight' | null;
 export interface DriveSound { speed: number; power: number; slip: number; soft: boolean }
 export interface Passing { d: number; pan: number; v: number; big: boolean }
@@ -134,6 +134,9 @@ export class Sound {
       case 'open': this.burst(t, 0.7, 0.2, 'highpass', 3200, 6500); this.note(900, t, 0.05, 0.09, 'triangle', undefined, 1.6); break;
       case 'win': [67, 71, 74, 79].forEach((n, i) => this.note(hz(n), t + 0.25 + i * 0.11, i === 3 ? 0.9 : 0.3, 0.09, 'triangle')); break;
       case 'lose': [62, 58, 55, 50].forEach((n, i) => this.note(hz(n), t + 0.3 + i * 0.2, i === 3 ? 0.9 : 0.35, 0.09, 'triangle')); break;
+      case 'ring': for (let i = 0; i < 12; i++) this.note(i % 2 ? 1050 : 840, t + i * 0.055 + (i > 5 ? 0.35 : 0), 0.07, 0.07, 'triangle'); break;
+      case 'ask': this.note(420, t, 0.12, 0.09, 'triangle'); this.note(560, t + 0.12, 0.2, 0.09, 'triangle', undefined, 1.25); break;
+      case 'truck': for (const m of [1, 1.26]) this.note(230 * m, t, 0.5, 0.05, 'sawtooth'); break;
       case 'click': this.note(640, t, 0.05, 0.05, 'triangle'); break;
     }
   }

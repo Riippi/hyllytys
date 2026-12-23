@@ -265,8 +265,7 @@ export function buildCity(map: CityMap): City {
     const g = new THREE.Group();
     const a = new THREE.Mesh(post, postMat), b = new THREE.Mesh(lit, litMat);
     a.position.y = 1.05; b.position.y = 1.6; a.castShadow = true; g.add(a, b);
-    const d = Math.hypot(c.x - c.sx, c.z - c.sz) || 1, r = Math.min(d, 4.5);
-    g.position.set(c.sx + ((c.x - c.sx) / d) * r, 0, c.sz + ((c.z - c.sz) / d) * r);
+    const p = map.bay(c).post; g.position.set(p.x, 0, p.z);
     group.add(g); far.push({ o: g, x: c.sx, z: c.sz, r: 500 });
   }
 

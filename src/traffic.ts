@@ -12,6 +12,8 @@ export interface Vehicle {
   kind: number; color: THREE.Color; prev: Edge | null; path: Edge[]; s: number; v: number; factor: number;
   x: number; z: number; yaw: number; hold: number; stuck: number; ghost: number; blockedByPlayer: number; odo: number;
   held: { node: number; passed: number }[]; kx: number; kz: number; dead: boolean;
+  /** Pysäköity laturille: ei aja, mutta siihen voi törmätä. */
+  parked?: boolean;
 }
 export interface Crash { severity: number; v: Vehicle }
 
@@ -78,10 +80,14 @@ export class Traffic {
   reset() { this.list = []; this.junction.clear(); this.px = NaN; }
 
   /** Poistaa autot tappelupaikalta; kolariauto jää. */
-  clear(x: number, z: number, r: number, keep: Vehicle) {
-    for (const v of this.list) if (v !== keep && Math.hypot(v.x - x, v.z - z) < r) v.dead = true;
+  clear(x: number, z: number, r: number, keep: Vehicle | null = null) {
+    for (const v of this.list) if (v !== keep && !v.parked && Math.hypot(v.x - x, v.z - z) < r) v.dead = true;
     for (const [n, v] of this.junction) if (v.dead) this.junction.delete(n);
     this.list = this.list.filter((v) => !v.dead); this.draw();
+  }
+  park(x: number, z: number, yaw: number) {
+    const v: Vehicle = { kind: 1, color: new THREE.Color(PAINT[Math.floor(Math.random() * PAINT.length)]), prev: null, path: [], s: 0, v: 0, factor: 1, x, z, yaw, hold: 0, stuck: 0, ghost: 0, blockedByPlayer: 0, odo: 0, held: [], kx: 0, kz: 0, dead: false, parked: true };
+    this.list.push(v); return v;
   }
   /** Pisteet auton keskilinjalla. */
   static spine(v: Vehicle) { const h = KINDS[v.kind].len / 2 - 0.6; return [-h, 0, h].map((k) => ({ x: v.x - Math.sin(v.yaw) * k, z: v.z - Math.cos(v.yaw) * k })); }
@@ -149,8 +155,8 @@ export class Traffic {
   update(dt: number, player: Car, clock: number) {
     const jump = !(Math.hypot(player.x - this.px, player.z - this.pz) < 30);
     this.px = player.x; this.pz = player.z;
-    if (jump) for (const v of this.list) if (Math.hypot(v.x - player.x, v.z - player.z) < 22) v.dead = true;
-    for (const v of this.list) if (Math.hypot(v.x - player.x, v.z - player.z) > DESPAWN) v.dead = true;
+    if (jump) for (const v of this.list) if (!v.parked && Math.hypot(v.x - player.x, v.z - player.z) < 22) v.dead = true;
+    for (const v of this.list) if (!v.parked && Math.hypot(v.x - player.x, v.z - player.z) > DESPAWN) v.dead = true;
     if (this.list.some((v) => v.dead)) {
       for (const [n, v] of this.junction) if (v.dead) this.junction.delete(n);
       this.list = this.list.filter((v) => !v.dead);
@@ -165,6 +171,7 @@ export class Traffic {
 
   private drive(v: Vehicle, dt: number, player: Car) {
     v.kx *= Math.exp(-dt * 1.2); v.kz *= Math.exp(-dt * 1.2);
+    if (v.parked) { v.v = v.hold = 0; return; }
     if (v.hold > 0) { v.hold -= dt; v.v = 0; return; }
     v.ghost = Math.max(0, v.ghost - dt);
     const e = v.path[0], L = KINDS[v.kind].len, fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw);
@@ -200,7 +207,7 @@ export class Traffic {
     }
     const byPlayer = see(player.x, player.z, 4.6, 1.95, player.fx, player.fz, Math.max(0, player.speed));
 
-    v.v = Math.max(0, v.v < allow ? Math.min(allow, v.v + ACC * dt) : Math.max(allow, v.v - 8 * dt));
+    v.v = Math.max(0, v.v < allow ? Math.min(allow, v.v + ACC * dt) : Math.max(allow, v.v - (byPlayer ? 20 : 8) * dt)); // pelaaja jarruttaa rajusti, joten perässä tulevan pitää pystyä samaan
     if (v.v < 0.4) {
       v.stuck += dt;
       if (byPlayer) { v.blockedByPlayer += dt; if (v.blockedByPlayer > 2.2) { v.blockedByPlayer = -2 - Math.random() * 3; this.onHonk(v); } }
