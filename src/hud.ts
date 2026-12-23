@@ -64,6 +64,7 @@ export class Hud {
   }
 
   sound(on: boolean) { $('#snd').innerHTML = `<kbd>N</kbd> Äänet ${on ? 'päällä' : 'pois'}`; }
+  fight(on: boolean) { $('#hud').classList.toggle('fight', on); $('#toast').classList.remove('on'); }
   shop(on: boolean) { $('#hud').classList.toggle('shop', on); $('#toast').classList.remove('on'); }
   show(on: boolean) { $('#hud').hidden = !on; }
   screen(html: string | null) { const s = $('#screen'); s.innerHTML = html ?? ''; s.hidden = html === null; }

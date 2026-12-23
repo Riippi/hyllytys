@@ -62,3 +62,21 @@ i s { display: block; height: 100%; background: #fff; }
 #tasks h2 { display: flex; justify-content: space-between; align-items: baseline; } #tasks h2 small { display: inline; font-size: 12.5px; }
 #tasks li div { flex: 1; } #tasks li span { font-variant-numeric: tabular-nums; font-size: 14px; } #tasks li span.bad { background: #d3202a; color: #fff; border-radius: 4px; padding: 2px 5px 0; }
 #snd { position: absolute; top: 134px; right: 17px; pointer-events: auto; cursor: pointer; font: 600 13.5px var(--f); color: #fff; background: #10161ec0; border: 0; border-radius: 7px; padding: 8px 11px 6px; } #snd:hover { background: #10161e; } #snd kbd { margin-right: 4px; }
+/* Tappelu */
+#hud.fight > :not(#snd) { display: none; }
+#fight { position: fixed; inset: 0; pointer-events: none; font-family: var(--f); }
+#fight .bars { position: absolute; top: 22px; left: 50%; transform: translateX(-50%); width: min(1040px, 94vw); display: grid; grid-template-columns: 1fr 76px 1fr; gap: 14px; align-items: start; }
+#fight .bar .row { font-size: 18px; font-weight: 800; text-shadow: 0 2px 5px #000b; margin-bottom: 3px; } #fight .foe { text-align: right; }
+#fight .bar i { position: relative; height: 24px; border: 3px solid #fff; border-radius: 5px; background: #3a0d10; } #fight .bar i > * { position: absolute; top: 0; bottom: 0; right: 0; } #fight .foe i > * { right: auto; left: 0; }
+#fight .bar i u { background: #ff4a3d; transition: width .5s .35s; } #fight .bar i s { background: #ffd61f; transition: width .08s; height: auto; }
+#fight .bar em { display: block; margin-top: 6px; height: 9px; width: 60%; margin-left: auto; border-radius: 3px; background: #0b1a30b0; overflow: hidden; } #fight .bar em s { display: block; height: 100%; background: #35a7ff; transition: width .15s; }
+#fight .time { font-size: 42px; font-weight: 900; line-height: 1; text-align: center; background: var(--blue); border: 3px solid #fff; border-radius: 9px; padding: 11px 0 5px; font-variant-numeric: tabular-nums; }
+#fight .big { position: absolute; top: 96px; left: 0; right: 0; text-align: center; font-size: clamp(40px, 7vw, 88px); font-weight: 900; line-height: 1; letter-spacing: -.02em; color: #ffe600; -webkit-text-stroke: 3px #14202c; paint-order: stroke fill; text-shadow: 0 7px 0 #14202c; }
+#fight .big.go { animation: slam .28s cubic-bezier(.2, 1.5, .5, 1); } @keyframes slam { from { transform: scale(2.2); opacity: 0; } }
+#fight .cap { position: absolute; bottom: 96px; left: 0; right: 0; text-align: center; font-size: 23px; font-weight: 800; text-shadow: 0 2px 6px #000d; } #fight .combo { position: absolute; top: 118px; left: max(3vw, calc(50% - 520px)); font-size: 25px; font-weight: 900; color: #ffe600; text-shadow: 0 2px 6px #000d; }
+#fight .keys { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 94vw; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px; background: #10161ed0; border-radius: 9px; padding: 10px 16px 8px; font-size: 13.5px; font-weight: 600; } #fight .keys kbd { margin-right: 3px; }
+#fight .sp { opacity: .45; } #fight .sp.ready { opacity: 1; color: #6cc4ff; }
+#fight.pre .bars, #fight.pre .keys { display: none; }
+#fight .card { pointer-events: auto; position: absolute; left: 6vw; top: 50%; transform: translateY(-50%); width: min(480px, 88vw); } #fight .card h1 { font-size: clamp(30px, 4vw, 42px); } #fight .line { font-size: 21px; font-weight: 700; }
+#fight .btns { display: grid; gap: 10px; margin-top: 20px; } #fight .card .alt { background: transparent; color: #fff; border: 2px solid #fff; font-size: 16px; } #fight .card .alt:hover { background: #ffffff22; }
+@media (prefers-reduced-motion: reduce) { #fight .big.go { animation: none; } }

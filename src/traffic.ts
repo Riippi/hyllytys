@@ -13,7 +13,7 @@ export interface Vehicle {
   x: number; z: number; yaw: number; hold: number; stuck: number; ghost: number; blockedByPlayer: number; odo: number;
   held: { node: number; passed: number }[]; kx: number; kz: number; dead: boolean;
 }
-export interface Crash { severity: number }
+export interface Crash { severity: number; v: Vehicle }
 
 const paint = (g: THREE.BufferGeometry, c: number) => {
   const o = g.index ? g.toNonIndexed() : g, n = o.attributes.position.count, col = new THREE.Color(c), a = new Float32Array(n * 3);
@@ -76,6 +76,15 @@ export class Traffic {
   }
   static length(v: Vehicle) { return KINDS[v.kind].len; }
   reset() { this.list = []; this.junction.clear(); this.px = NaN; }
+
+  /** Poistaa autot tappelupaikalta; kolariauto jää. */
+  clear(x: number, z: number, r: number, keep: Vehicle) {
+    for (const v of this.list) if (v !== keep && Math.hypot(v.x - x, v.z - z) < r) v.dead = true;
+    for (const [n, v] of this.junction) if (v.dead) this.junction.delete(n);
+    this.list = this.list.filter((v) => !v.dead); this.draw();
+  }
+  /** Pisteet auton keskilinjalla. */
+  static spine(v: Vehicle) { const h = KINDS[v.kind].len / 2 - 0.6; return [-h, 0, h].map((k) => ({ x: v.x - Math.sin(v.yaw) * k, z: v.z - Math.cos(v.yaw) * k })); }
 
   /** Aamulla ja iltapäivällä on ruuhkaa. */
   private wanted(clock: number) { const h = clock / 60; return Math.round(34 + 22 * Math.exp(-((h - 8.2) ** 2) / 0.6) + 24 * Math.exp(-((h - 15.6) ** 2) / 0.8)); }
@@ -228,7 +237,7 @@ export class Traffic {
       if (rel < 0) {
         p.vx -= nx * rel * 1.15; p.vz -= nz * rel * 1.15;
         const push = Math.min(1.2, -rel * 0.07); v.kx -= nx * push; v.kz -= nz * push;
-        if (rel < -3) { if (v.hold <= 0) this.onCrash({ severity: -rel }); v.hold = 5; }
+        if (rel < -3) { if (v.hold <= 0) this.onCrash({ severity: -rel, v }); v.hold = 5; }
       }
       v.v = 0; v.hold = Math.max(v.hold, 0.6);
     }

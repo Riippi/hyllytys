@@ -19,6 +19,8 @@ Kartta-aineisto © OpenStreetMapin tekijät, ODbL.
 | `src/shelf.ts` | Hyllytyspeli: tuotteet, päiväykset, hiiri ja näppäimet |
 | `src/traffic.ts` | Muu liikenne: ajolinjat, väistäminen, kolarit |
 | `src/audio.ts` | Syntetisoidut äänet ja kaupan taustamusiikki |
+| `src/fighter.ts` | Tappelun nivelletyt hahmot, muay thai -otteluasento |
+| `src/fight.ts` | Tappelupeli kolarin jälkeen: tekniikat, vastustajat, tekoäly |
 | `src/hud.ts` | Mittarit ja kartat |
 
 Tasapaino: `RATE`, `SHELF_RATE`, `CHARGE_SPEEDUP`, `wear` (`main.ts`) ja `DRAIN` (`car.ts`). Ajotuntuma: `ACCEL`, `POWER`, `BRAKE`, `GRIP`, `STEER_RATE` (`car.ts`).

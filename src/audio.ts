@@ -1,5 +1,6 @@
 /** Kaikki äänet syntetisoidaan Web Audiolla; äänitiedostoja ei ole. */
-type Fx = 'can' | 'bottle' | 'turn' | 'remove' | 'error' | 'done' | 'thud' | 'crash' | 'plug' | 'low' | 'splash' | 'fanfare' | 'click';
+type Fx = 'can' | 'bottle' | 'turn' | 'remove' | 'error' | 'done' | 'thud' | 'crash' | 'plug' | 'low' | 'splash' | 'fanfare' | 'click' | 'whoosh' | 'punch' | 'kick' | 'block' | 'bell' | 'fall' | 'open' | 'win' | 'lose';
+export type Music = 'shop' | 'fight' | null;
 export interface DriveSound { speed: number; power: number; slip: number; soft: boolean }
 export interface Passing { d: number; pan: number; v: number; big: boolean }
 
@@ -18,7 +19,7 @@ export class Sound {
   private charger!: GainNode;
   private fridge!: GainNode;
   private pass: { o: OscillatorNode; g: GainNode; p: StereoPannerNode }[] = [];
-  private inShop = false; private beat = 0; private nextBeat = 0;
+  private music: Music = null; private beat = 0; private nextBeat = 0;
   analyser: AnalyserNode | null = null;
 
   constructor() { try { this.on = localStorage.getItem(KEY) !== '0'; } catch { /* ei tallennustilaa */ } }
@@ -57,7 +58,7 @@ export class Sound {
   private to(p: AudioParam, v: number, t = 0.06) { p.setTargetAtTime(v, this.ctx!.currentTime, t); }
 
   /** Jatkuvat äänet joka ruudulla; null hiljentää ajon. */
-  frame(d: DriveSound | null, cars: Passing[], charging: boolean, shop: boolean) {
+  frame(d: DriveSound | null, cars: Passing[], charging: boolean, music: Music) {
     if (!this.ctx) return;
     const v = d ? Math.abs(d.speed) : 0, pw = d ? Math.min(1, Math.abs(d.power) / 300) : 0;
     this.to(this.motor.a.frequency, 105 + v * 15); this.to(this.motor.b.frequency, 211 + v * 30.2);
@@ -70,10 +71,21 @@ export class Sound {
       this.to(p.g.gain, c && d ? Math.min(0.16, (0.16 * 5) / (5 + c.d * c.d * 0.05)) * (c.big ? 1.4 : 1) * (0.35 + Math.min(1, c.v / 14) * 0.65) : 0, 0.1);
       if (c) { this.to(p.o.frequency, (c.big ? 38 : 52) + c.v * 3.2, 0.1); this.to(p.p.pan, Math.max(-1, Math.min(1, c.pan)), 0.08); }
     });
-    this.to(this.fridge.gain, shop ? 0.02 : 0, 0.2);
-    if (shop && !this.inShop) this.nextBeat = this.ctx.currentTime + 0.2;
-    this.inShop = shop;
-    while (shop && this.nextBeat < this.ctx.currentTime + 0.25) { this.muzak(this.beat++, this.nextBeat); this.nextBeat += 0.3; }
+    this.to(this.fridge.gain, music === 'shop' ? 0.02 : 0, 0.2);
+    if (music && (music !== this.music || this.nextBeat < this.ctx.currentTime - 0.5)) { this.nextBeat = this.ctx.currentTime + 0.2; this.beat = 0; }
+    this.music = music;
+    while (music && this.nextBeat < this.ctx.currentTime + 0.25) {
+      if (music === 'shop') { this.muzak(this.beat++, this.nextBeat); this.nextBeat += 0.3; } else { this.sarama(this.beat++, this.nextBeat); this.nextBeat += 0.155; }
+    }
+  }
+
+  /** Thainyrkkeilyn sarama-musiikin henkeen: kaksi rumpua, kilistin ja pillin kiemurteleva sävel. */
+  private sarama(i: number, t: number) {
+    const s = i % 16, hi = [3, 6, 11, 14].includes(s), lo = [0, 8, 10].includes(s);
+    if (lo) this.note(105, t, 0.26, 0.17, 'sine', undefined, 0.6);
+    if (hi) this.note(265, t, 0.13, 0.09, 'sine', undefined, 0.75);
+    if (s % 4 === 0) this.note(s % 8 ? 2900 : 2350, t, s % 8 ? 0.4 : 0.1, 0.022, 'triangle');
+    if (Math.random() < 0.62) { const sc = [62, 64, 65, 69, 70, 74], k = sc[Math.floor((Math.sin(i * 0.21) * 0.5 + 0.5) * 4.9 + Math.random())]; this.note(hz(k + 12), t, 0.2, 0.016, 'sawtooth', undefined, Math.random() < 0.3 ? 1.06 : 1); }
   }
 
   /** Hissimusiikkia: neljä sointua, basso ja satunnainen sävelkulku. */
@@ -113,6 +125,15 @@ export class Sound {
       case 'plug': this.note(520, t, 0.12, 0.09, 'triangle'); this.note(780, t + 0.12, 0.22, 0.09, 'triangle'); break;
       case 'low': for (let i = 0; i < 3; i++) this.note(880, t + i * 0.2, 0.12, 0.08, 'sine'); break;
       case 'splash': this.burst(t, 0.9, 0.5, 'lowpass', 2600, 250); break;
+      case 'whoosh': this.burst(t, 0.16, 0.09, 'bandpass', 700, 1900, 1.4); break;
+      case 'punch': this.note(170 * r, t, 0.12, 0.3 * amount, 'sine', undefined, 0.5); this.burst(t, 0.08, 0.42 * amount, 'bandpass', 1500, 500, 0.8); break;
+      case 'kick': this.note(110 * r, t, 0.2, 0.42 * amount, 'sine', undefined, 0.45); this.burst(t, 0.13, 0.55 * amount, 'bandpass', 1050, 280, 0.7); break;
+      case 'block': this.note(210 * r, t, 0.09, 0.14, 'triangle', undefined, 0.7); this.burst(t, 0.06, 0.2, 'lowpass', 900); break;
+      case 'bell': for (const s of [0, 0.22]) for (const m of [1, 2.76, 5.4]) this.note(620 * m, t + s, 0.9 / m, 0.1 / m); break;
+      case 'fall': this.note(75, t, 0.35, 0.5, 'sine', undefined, 0.5); this.burst(t, 0.3, 0.45, 'lowpass', 600, 120); break;
+      case 'open': this.burst(t, 0.7, 0.2, 'highpass', 3200, 6500); this.note(900, t, 0.05, 0.09, 'triangle', undefined, 1.6); break;
+      case 'win': [67, 71, 74, 79].forEach((n, i) => this.note(hz(n), t + 0.25 + i * 0.11, i === 3 ? 0.9 : 0.3, 0.09, 'triangle')); break;
+      case 'lose': [62, 58, 55, 50].forEach((n, i) => this.note(hz(n), t + 0.3 + i * 0.2, i === 3 ? 0.9 : 0.35, 0.09, 'triangle')); break;
       case 'click': this.note(640, t, 0.05, 0.05, 'triangle'); break;
     }
   }
