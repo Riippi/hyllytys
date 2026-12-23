@@ -1,15 +1,25 @@
 /** Kaikki äänet syntetisoidaan Web Audiolla; äänitiedostoja ei ole. */
+import { Band } from './music';
+
 type Fx = 'can' | 'bottle' | 'turn' | 'remove' | 'error' | 'done' | 'thud' | 'crash' | 'plug' | 'low' | 'splash' | 'fanfare' | 'click' | 'whoosh' | 'punch' | 'kick' | 'block' | 'bell' | 'fall' | 'open' | 'win' | 'lose' | 'ring' | 'ask' | 'truck';
 export type Music = 'shop' | 'fight' | null;
+/** Äänipainikkeen tilat: kaikki, pelkät äänitehosteet, hiljaisuus. */
+export type Level = 'all' | 'fx' | 'off';
 export interface DriveSound { speed: number; power: number; slip: number; soft: boolean }
 export interface Passing { d: number; pan: number; v: number; big: boolean }
 
 const KEY = 'pori-aanet';
+/** Musiikin voimakkuus äänitehosteisiin nähden. */
+const MUSIC = 0.28;
+/** Tärkeät merkkiäänet, joiden ajaksi musiikki vaimenee (sekuntia). */
+const DUCK: Partial<Record<Fx, number>> = { ring: 1.4, low: 0.8, ask: 0.6, fanfare: 1.2, win: 1, lose: 1.2 };
 const CHORDS = [[48, 55, 59, 64], [45, 55, 60, 64], [50, 57, 60, 65], [43, 53, 59, 62]]; // Cmaj7 Am7 Dm7 G7
 const hz = (m: number) => 440 * 2 ** ((m - 69) / 12);
 
 export class Sound {
-  on = true;
+  level: Level = 'all';
+  band: Band | null = null;
+  private mus!: GainNode;
   private ctx: AudioContext | null = null;
   private master!: GainNode;
   private noise!: AudioBuffer;
@@ -22,19 +32,20 @@ export class Sound {
   private music: Music = null; private beat = 0; private nextBeat = 0;
   analyser: AnalyserNode | null = null;
 
-  constructor() { try { this.on = localStorage.getItem(KEY) !== '0'; } catch { /* ei tallennustilaa */ } }
+  constructor() { try { const s = localStorage.getItem(KEY); this.level = s === '0' ? 'off' : s === 'fx' ? 'fx' : 'all'; } catch { /* ei tallennustilaa */ } }
 
   /** Kutsutaan käyttäjän klikkauksesta: selain ei salli ääntä ennen sitä. */
   start() {
     if (this.ctx) { if (!document.hidden) void this.ctx.resume(); return; }
     const c = (this.ctx = new AudioContext());
-    this.master = c.createGain(); this.master.gain.value = this.on ? 0.8 : 0;
+    this.master = c.createGain(); this.master.gain.value = this.level === 'off' ? 0 : 0.8;
     const comp = c.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 6;
     this.analyser = c.createAnalyser(); this.analyser.fftSize = 2048;
     this.master.connect(comp).connect(this.analyser).connect(c.destination);
     this.noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
     const d = this.noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
 
+    const mus = (this.mus = c.createGain()); mus.gain.value = MUSIC; mus.connect(this.master); this.band = new Band(c, mus);
     const osc = (type: OscillatorType, f: number, to: AudioNode) => { const o = c.createOscillator(); o.type = type; o.frequency.value = f; o.connect(to); o.start(); return o; };
     const silent = (to: AudioNode = this.master) => { const g = c.createGain(); g.gain.value = 0; g.connect(to); return g; };
     const loop = (type: BiquadFilterType, f: number, q: number, to: AudioNode) => { const s = c.createBufferSource(); s.buffer = this.noise; s.loop = true; const b = c.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; s.connect(b).connect(to); s.start(); return b; };
@@ -51,9 +62,9 @@ export class Sound {
   }
 
   toggle() {
-    this.on = !this.on; try { localStorage.setItem(KEY, this.on ? '1' : '0'); } catch { /* ei tallennustilaa */ }
-    if (this.ctx) this.master.gain.setTargetAtTime(this.on ? 0.8 : 0, this.ctx.currentTime, 0.03);
-    return this.on;
+    this.level = this.level === 'all' ? 'fx' : this.level === 'fx' ? 'off' : 'all'; try { localStorage.setItem(KEY, { all: '1', fx: 'fx', off: '0' }[this.level]); } catch { /* ei tallennustilaa */ }
+    if (this.ctx) this.master.gain.setTargetAtTime(this.level === 'off' ? 0 : 0.8, this.ctx.currentTime, 0.03);
+    return this.level;
   }
   private to(p: AudioParam, v: number, t = 0.06) { p.setTargetAtTime(v, this.ctx!.currentTime, t); }
 
@@ -72,20 +83,14 @@ export class Sound {
       if (c) { this.to(p.o.frequency, (c.big ? 38 : 52) + c.v * 3.2, 0.1); this.to(p.p.pan, Math.max(-1, Math.min(1, c.pan)), 0.08); }
     });
     this.to(this.fridge.gain, music === 'shop' ? 0.02 : 0, 0.2);
+    // Ajossa ja tappelussa soi bändi, laturilla puhdas kitara ja kaupassa hissimusiikki
+    this.band!.play(this.level !== 'all' ? null : music === 'fight' ? 'fight' : charging ? 'calm' : d ? 'drive' : null);
+    if (this.level !== 'all') music = null;
     if (music && (music !== this.music || this.nextBeat < this.ctx.currentTime - 0.5)) { this.nextBeat = this.ctx.currentTime + 0.2; this.beat = 0; }
     this.music = music;
-    while (music && this.nextBeat < this.ctx.currentTime + 0.25) {
-      if (music === 'shop') { this.muzak(this.beat++, this.nextBeat); this.nextBeat += 0.3; } else { this.sarama(this.beat++, this.nextBeat); this.nextBeat += 0.155; }
+    while (music === 'shop' && this.nextBeat < this.ctx.currentTime + 0.25) {
+      this.muzak(this.beat++, this.nextBeat); this.nextBeat += 0.3;
     }
-  }
-
-  /** Thainyrkkeilyn sarama-musiikin henkeen: kaksi rumpua, kilistin ja pillin kiemurteleva sävel. */
-  private sarama(i: number, t: number) {
-    const s = i % 16, hi = [3, 6, 11, 14].includes(s), lo = [0, 8, 10].includes(s);
-    if (lo) this.note(105, t, 0.26, 0.17, 'sine', undefined, 0.6);
-    if (hi) this.note(265, t, 0.13, 0.09, 'sine', undefined, 0.75);
-    if (s % 4 === 0) this.note(s % 8 ? 2900 : 2350, t, s % 8 ? 0.4 : 0.1, 0.022, 'triangle');
-    if (Math.random() < 0.62) { const sc = [62, 64, 65, 69, 70, 74], k = sc[Math.floor((Math.sin(i * 0.21) * 0.5 + 0.5) * 4.9 + Math.random())]; this.note(hz(k + 12), t, 0.2, 0.016, 'sawtooth', undefined, Math.random() < 0.3 ? 1.06 : 1); }
   }
 
   /** Hissimusiikkia: neljä sointua, basso ja satunnainen sävelkulku. */
@@ -111,7 +116,8 @@ export class Sound {
 
   fx(k: Fx, amount = 1) {
     if (!this.ctx) return;
-    const t = this.ctx.currentTime, r = 0.96 + Math.random() * 0.08;
+    const t = this.ctx.currentTime, r = 0.96 + Math.random() * 0.08, duck = DUCK[k];
+    if (duck) { const g = this.mus.gain; g.cancelScheduledValues(t); g.setTargetAtTime(MUSIC * 0.3, t, 0.04); g.setTargetAtTime(MUSIC, t + duck, 0.25); }
     switch (k) {
       case 'can': this.note(1850 * r, t, 0.12, 0.07); this.note(2930 * r, t, 0.09, 0.05); this.burst(t, 0.05, 0.16, 'bandpass', 2400); break;
       case 'bottle': this.note(310 * r, t, 0.13, 0.16, 'sine', undefined, 0.7); this.burst(t, 0.07, 0.14, 'lowpass', 900); break;

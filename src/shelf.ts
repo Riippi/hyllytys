@@ -4,6 +4,7 @@ import { canvasTex, CHAIN } from './city';
 import type { Store } from './map';
 import { customerLook, customerPose, question, type Question } from './customer';
 import { Rig } from './fighter';
+import { both, byInput, isTouch } from './touch';
 
 interface Product { id: string; lines: string[]; bg: string; fg: string; band: string; kind: 'can' | 'bottle'; price: string; liquid?: string; cap?: string }
 /** Etiketit ovat omia pelkistettyjä piirroksia, eivät oikeita tuotekuvia. */
@@ -28,6 +29,8 @@ interface Slot { row: number; col: number; want: number; kind: Kind; x: number; 
 interface Anim { o: THREE.Object3D; t: number; dur: number; f: (k: number) => void; end?: () => void }
 
 const ROW_Y = [4.25, 2.6, 0.3], ROW_H = [1.65, 1.65, 2.3], TOP = 6.4, CAN_H = 1.05, BOTTLE_H = 1.78;
+/** Puhelimen näytöllä päiväyslaput ovat suurempia ja hylly täyttää koko korkeuden. */
+const SMALL = () => isTouch() && innerHeight < 560;
 const rnd = (n: number) => Math.floor(Math.random() * n);
 const shuffle = <T,>(a: T[]) => { for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
@@ -128,6 +131,8 @@ export class ShelfGame {
   private asking: { t: number; q: Question; rig: Rig; order: string[]; open: boolean; gone: number } | null = null;
   private asked: boolean | null = null;
   private cols = 9;
+  /** Hylly väistyy vasemmalle, kun asiakkaan kysymys on auki: vastaus voi lukea hyllyssä. */
+  private aside = 0; private asideMax = 0;
   private seenIntro = false;
   private el: HTMLElement;
   private msgT = 0;
@@ -148,9 +153,9 @@ export class ShelfGame {
       <div id="shopmsg"></div><section id="ask" class="sign" hidden><h2></h2><div></div></section>
       <div id="crates"></div>
       <div id="intro" class="sign" hidden><h2>Laita hylly kuntoon</h2><ol>
-        <li><b>Täytä tyhjät paikat.</b> Valitse tuote alhaalta ja klikkaa tai vedä. Hintalappu kertoo, mikä tuote kuuluu mihin.</li>
-        <li><b>Käännä etiketit eteenpäin</b> klikkaamalla.</li>
-        <li><b>Poista väärät ja vanhentuneet</b> klikkaamalla. Tarkista päiväyslaput: tänään on ${TODAY}</li></ol>
+        <li><b>Täytä tyhjät paikat.</b> Valitse tuote alhaalta ja ${both('klikkaa tai vedä', 'napauta paikkaa tai vedä')}. Hintalappu kertoo, mikä tuote kuuluu mihin.</li>
+        <li><b>Käännä etiketit eteenpäin</b> ${both('klikkaamalla', 'napauttamalla')}.</li>
+        <li><b>Poista väärät ja vanhentuneet</b> ${both('klikkaamalla', 'napauttamalla')}. Tarkista päiväyslaput: tänään on ${TODAY}</li></ol>
         <p>Kello käy koko ajan. Voit lähteä milloin vain, mutta hyllyn kunto ratkaisee tähdet.</p><button>Aloita hyllytys</button></div>`;
     this.q('#intro button').addEventListener('click', () => this.dismissIntro());
     this.q('#crates').addEventListener('click', (e) => {
@@ -165,14 +170,14 @@ export class ShelfGame {
       const s = this.slots[this.cursor];
       if (this.drag === 'rival' ? s?.kind === 'rival' : this.drag && s?.kind === 'empty' && s.want === this.hand) this.act(this.cursor);
     });
-    addEventListener('pointerup', () => { this.drag = false; });
+    addEventListener('pointerup', (e) => { this.drag = false; if (e.pointerType === 'touch') this.cursor = -1; });
     addEventListener('pointercancel', () => { this.drag = false; });
   }
   private q<T extends HTMLElement = HTMLElement>(s: string) { return this.el.querySelector(s) as T; }
 
   /** condition 0–1: osuus paikoista, jotka ovat valmiiksi kunnossa. */
   start(store: Store, condition: number, opt: ShelfOptions = {}) {
-    this.opt = opt; this.asked = null; this.dropCustomer();
+    this.opt = opt; this.asked = null; this.aside = 0; this.dropCustomer();
     this.active = true; this.minutes = 0; this.anims = []; this.cursor = -1; this.drag = false;
     this.root.clear(); this.q('#shopmsg').className = '';
     this.cols = store.big && /prisma|citymarket/i.test(store.name) ? 10 : 8;
@@ -198,7 +203,7 @@ export class ShelfGame {
     for (let i = 0; i < 3 && bad.length; i++) this.slots[bad.pop()!].kind = 'fresh';
     for (const s of this.slots) this.fill(s);
     this.q('h2').textContent = store.name;
-    this.q('#crates').innerHTML = PRODUCTS.map((p, i) => `<button data-i="${i}" style="--c:${p.bg};--t:${p.fg}"><kbd>${i + 1}</kbd><em></em>${p.id}</button>`).join('') + '<button class="done"><kbd>E</kbd>Valmis, jatka matkaa</button>';
+    this.q('#crates').innerHTML = PRODUCTS.map((p, i) => `<button data-i="${i}" style="--c:${p.bg};--t:${p.fg}"><kbd>${i + 1}</kbd><em></em>${p.id}</button>`).join('') + '<button class="done"><kbd>E</kbd><div>Valmis<span>, jatka matkaa</span></div></button>';
     this.select(this.slots.find((s) => s.kind === 'empty' && s.want !== opt.late?.product)?.want ?? 0); this.crate();
     if (opt.ask) this.asking = { t: -(3 + Math.random() * 4), q: null as unknown as Question, rig: null as unknown as Rig, order: [], open: false, gone: 0 };
     this.el.hidden = false; this.paused = !this.seenIntro; this.q('#intro').hidden = this.seenIntro;
@@ -207,7 +212,7 @@ export class ShelfGame {
   }
   /** Kertoo heti, jos hyllyssä on jotain poikkeavaa. */
   private greet() {
-    if (this.opt.rival) this.say('Kilpailija on vallannut hyllyrivin! Klikkaa tai vedä Kolat pois.', true);
+    if (this.opt.rival) this.say(`Kilpailija on vallannut hyllyrivin! ${byInput('Klikkaa', 'Napauta')} tai vedä Kolat pois.`, true);
     else if (this.late) this.say(`${PRODUCTS[this.late.product].id} puuttuu rullakosta. Kuorma tulee klo ${this.late.at}.`, true);
   }
   /** Vielä saapumaton kuorma. */
@@ -287,7 +292,7 @@ export class ShelfGame {
     if (s.kind === 'turned') g.rotation.y = Math.PI + (Math.random() - 0.5) * 0.7;
     if (s.kind === 'expired' || s.kind === 'fresh') {
       const t = dateTag(s.kind === 'expired' ? EXPIRED[rnd(EXPIRED.length)] : FRESH[rnd(FRESH.length)]);
-      t.position.set(0, PRODUCTS[s.want].kind === 'can' ? 0.2 : 0.2, 0.42); g.add(t);
+      const k = SMALL() ? 1.4 : 1; t.scale.setScalar(k); t.position.set(0, 0.2 * k, 0.42); g.add(t);
     }
     if (s.kind !== 'wrong' && s.kind !== 'rival') { const b = productMesh(shown); b.position.z = -0.72; if (s.kind !== 'turned') g.add(b); }
     g.position.set(s.x, s.y, 0.05); s.item = g; this.root.add(g);
@@ -339,7 +344,7 @@ export class ShelfGame {
     } else if (it) this.anims.push({ o: it, t: 0, dur: 0.25, f: (k) => { it.rotation.z = Math.sin(k * 12) * 0.06 * (1 - k); } });
     this.refresh();
     if (this.quality === 1 && s.kind !== 'empty' && s.kind !== was) this.onSound('done');
-    if (this.quality === 1) this.say('Hylly on täydessä kunnossa! Paina E, niin matka jatkuu.');
+    if (this.quality === 1) this.say(`Hylly on täydessä kunnossa! ${byInput('Paina E', 'Napauta Valmis')}, niin matka jatkuu.`);
   }
 
   // --- asiakas ---
@@ -380,18 +385,23 @@ export class ShelfGame {
   }
 
   resize() {
-    const w = innerWidth, h = innerHeight, top = this.q('#shopbar').offsetHeight + 34, bottom = this.q('#crates').offsetHeight + 26;
-    const avail = Math.max(160, h - top - bottom), t = Math.tan((this.camera.fov * Math.PI) / 360);
-    const visH = Math.max((TOP + 0.15) * (h / avail), ((this.cols + 0.7) * h) / w);
+    const small = SMALL(), H = small ? TOP - 0.72 : TOP, w = innerWidth, h = innerHeight, top = this.q('#shopbar').offsetHeight + (small ? 14 : 34), bottom = h - this.q('#crates').getBoundingClientRect().top + (small ? 4 : 10);
+    const avail = Math.max(120, h - top - bottom), t = Math.tan((this.camera.fov * Math.PI) / 360);
+    const visH = Math.max((H + 0.15) * (h / avail), ((this.cols + 0.7) * h) / w);
     const dist = visH / 2 / t;
     this.q('#shopmsg').style.bottom = this.q('#ask').style.bottom = `${bottom + 14}px`;
     this.camera.aspect = w / h;
-    this.camera.position.set(0, TOP / 2 + (((top + avail / 2) / h) - 0.5) * visH, dist + 0.4);
+    // Siirto riittää juuri kysymyspaneelin vasemmalle puolelle, mutta hylly ei mene reunan yli
+    const u = h / visH, half = (this.cols / 2 + 0.25) * u, m = this.q('#shopbar').offsetLeft, panel = w - m - (small ? 232 : isTouch() ? 250 : 310) - 8;
+    this.asideMax = Math.max(0, Math.min(w / 2 + half - panel, w / 2 - half - m / 2)) / u;
+    this.camera.position.set(this.aside * this.asideMax, H / 2 + (((top + avail / 2) / h) - 0.5) * visH, dist + 0.4);
     this.camera.rotation.set(0, 0, 0); this.camera.updateProjectionMatrix();
   }
 
   update(dt: number) {
     this.customer(dt);
+    const open = this.asking?.open ? 1 : 0;
+    if (this.aside !== open) { this.aside += (open - this.aside) * (1 - Math.exp(-dt * 9)); if (Math.abs(open - this.aside) < 0.004) this.aside = open; this.camera.position.x = this.aside * this.asideMax; }
     if (this.opt.late && !this.late) { this.say(`Kuorma saapui! ${PRODUCTS[this.opt.late.product].id} on nyt rullakossa.`); this.onSound('truck'); const l = this.opt.late; this.opt.late = { ...l, left: -1 }; this.crate(); this.opt = { ...this.opt, late: undefined }; }
     for (const a of this.anims) { a.t += dt; const k = Math.min(1, a.t / a.dur); a.f(k); if (k >= 1) a.end?.(); }
     this.anims = this.anims.filter((a) => a.t < a.dur);

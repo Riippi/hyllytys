@@ -1,6 +1,7 @@
 /** Tappelupeli kolaripaikalla: muay thai -ottelija vastaan suuttunut kuski. */
 import * as THREE from 'three';
 import type { CityMap } from './map';
+import { byInput, isTouch } from './touch';
 import { BRAWL, mix, pose, Rig, THAI, type Look, type Part, type Pose } from './fighter';
 
 interface Hit { t: number; reach: number; dmg: number; push: number; stun: number; y: number; heavy?: boolean; unblockable?: boolean }
@@ -194,7 +195,7 @@ export class Fight {
     if (this.phase === 'finish') { this.ko(b); return; }
     b.hp = Math.max(0, b.hp - dmg);
     if (b.hp <= 0) {
-      if (mine) { b.set('dizzy'); this.phase = 'finish'; this.pt = 0; this.text('.big', 'Virkistä hänet!'); this.q('.big').className = 'big go'; this.text('.cap', 'E = tarjoa kylmä Jaffa'); this.capT = 99; this.buf = null; }
+      if (mine) { b.set('dizzy'); this.phase = 'finish'; this.pt = 0; this.text('.big', 'Virkistä hänet!'); this.q('.big').className = 'big go'; this.text('.cap', byInput('E = tarjoa kylmä Jaffa', 'Tai lyö vielä kerran')); this.capT = 99; this.buf = null; }
       else this.ko(b);
     }
   }
@@ -327,7 +328,7 @@ export class Fight {
     this.group.updateMatrixWorld(); this.camera.position.copy(this.group.localToWorld(pos)); this.camera.lookAt(this.group.localToWorld(look));
     this.fill.position.copy(this.group.localToWorld(new THREE.Vector3(-4, 7, 9))); this.fill.target.position.copy(this.group.position); this.fill.target.updateMatrixWorld();
     // Haastekortti on vasemmalla, joten ottelijat siirretään oikealle
-    if (pre && innerWidth > 900) this.camera.setViewOffset(innerWidth, innerHeight, -innerWidth * 0.22, 0, innerWidth, innerHeight); else if (this.camera.view?.enabled) this.camera.clearViewOffset();
+    if (pre && (innerWidth > 900 || isTouch())) this.camera.setViewOffset(innerWidth, innerHeight, -innerWidth * 0.22, 0, innerWidth, innerHeight); else if (this.camera.view?.enabled) this.camera.clearViewOffset();
   }
   private bars() {
     for (const [c, f] of [['.me', this.me], ['.foe', this.foe]] as const) { const w = `${(f.hp / f.max) * 100}%`; this.q(`${c} i s`).style.width = w; this.q(`${c} i u`).style.width = w; }

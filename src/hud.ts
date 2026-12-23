@@ -1,6 +1,8 @@
 import { CHAIN } from './city';
 import type { Saved } from './shelf';
+import type { Level } from './audio';
 import { AREA, type CityMap, type Store } from './map';
+import { both, ICON } from './touch';
 
 const SCALE = 0.3; // karttakuvan pikseliä / metri
 const $ = <T extends HTMLElement>(s: string) => document.querySelector(s) as T;
@@ -50,11 +52,13 @@ export class Hud {
   private listKey = '';
   onPick: (i: number) => void = () => {};
   onSound: () => void = () => {};
+  /** Napautettu kehote vastaa näppäintä. */
+  onKey: (code: string) => void = () => {};
 
   constructor(private map: CityMap, private img: HTMLCanvasElement) {
     $('#ui').innerHTML = `
       <div id="hud" hidden>
-        <section id="tasks" class="sign"><h2>Päivän kierros <small>hyllyn kunto</small></h2><ol></ol><p class="hint"><kbd>1</kbd>–<kbd>5</kbd> kohde, <kbd>L</kbd> pikalaturi</p></section>
+        <section id="tasks" class="sign"><h2>Päivän kierros <small>hyllyn kunto</small></h2><ol></ol><p class="hint">${both('<kbd>1</kbd>–<kbd>5</kbd> kohde, <kbd>L</kbd> pikalaturi', 'Valitse kohde napauttamalla')}</p></section>
         <section id="clock" class="sign"><b></b><i><s></s></i><span></span></section>
         <button id="snd"></button><section id="call" hidden><h2></h2><p></p><span></span></section>
         <section id="nav" class="sign"><b></b><span></span></section>
@@ -62,7 +66,7 @@ export class Hud {
         <section id="dash"><div id="limit"></div><div id="speed"><b>0</b><span>km/h</span></div>
           <div id="bat"><div class="row"><b></b><span></span></div><i><s></s></i></div><div id="street"></div></section>
         <div id="prompt" hidden></div><div id="toast"></div>
-        <div id="work" class="sign" hidden><h2></h2><p></p><i><s></s></i></div>
+        <div id="work" class="sign" hidden><h2></h2><p></p><i><s></s></i><button class="tp">Lopeta</button></div>
       </div>
       <canvas id="bigmap" hidden></canvas>
       <div id="screen"></div>
@@ -70,17 +74,23 @@ export class Hud {
     this.mini = $<HTMLCanvasElement>('#mini').getContext('2d')!;
     $('#snd').addEventListener('click', () => { $('#snd').blur(); this.onSound(); });
     $('#tasks ol').addEventListener('click', (e) => { const li = (e.target as HTMLElement).closest('li'); if (li) this.onPick(Number(li.dataset.i)); });
+    $('#prompt').addEventListener('click', () => { const k = $('#prompt kbd')?.textContent; if (k) this.onKey(k === 'E' ? 'KeyE' : k); });
+    $('#work button').addEventListener('click', () => this.onKey('KeyE'));
+    $('#call').addEventListener('click', () => { if (this.callGo >= 0) this.onPick(this.callGo); $('#call').hidden = true; });
+    for (const m of ['#mini', '#bigmap']) $(m).addEventListener('click', () => this.onKey('KeyM'));
   }
 
-  sound(on: boolean) { $('#snd').innerHTML = `<kbd>N</kbd> Äänet ${on ? 'päällä' : 'pois'}`; }
+  sound(l: Level) { $('#snd').innerHTML = both(`<kbd>N</kbd> ${{ all: 'Äänet ja musiikki', fx: 'Vain äänet', off: 'Äänet pois' }[l]}`, `${{ all: ICON.music, fx: ICON.snd, off: ICON.mute }[l]}${{ all: 'Musiikki', fx: 'Äänet', off: 'Pois' }[l]}`); $('#snd').setAttribute('aria-label', { all: 'Äänet ja musiikki päällä', fx: 'Vain äänet päällä', off: 'Äänet pois' }[l]); }
+  /** Kauppalista on puhelimessa piilossa napin takana. */
+  list(on?: boolean) { $('#hud').classList.toggle('list', on); }
   fight(on: boolean) { $('#hud').classList.toggle('fight', on); $('#toast').classList.remove('on'); }
   shop(on: boolean) { $('#hud').classList.toggle('shop', on); $('#toast').classList.remove('on'); }
   show(on: boolean) { $('#hud').hidden = !on; }
   screen(html: string | null) { const s = $('#screen'); s.innerHTML = html ?? ''; s.hidden = html === null; }
   toast(t: string, ms = 3200) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(this.toastT); this.toastT = window.setTimeout(() => e.classList.remove('on'), ms); }
-  private callT = 0;
+  private callT = 0; private callGo = -1;
   call(c: { who: string; text: string; go: number } | null) {
-    const e = $('#call'); clearTimeout(this.callT); e.hidden = !c; if (!c) return;
+    const e = $('#call'); clearTimeout(this.callT); e.hidden = !c; this.callGo = c?.go ?? -1; if (!c) return;
     $('#call h2').textContent = c.who; $('#call p').textContent = c.text; $('#call span').innerHTML = c.go >= 0 ? `<kbd>${c.go + 1}</kbd> Navigoi sinne` : '';
     e.classList.remove('ring'); void e.offsetWidth; e.classList.add('ring'); this.callT = window.setTimeout(() => { e.hidden = true; }, 12000);
   }

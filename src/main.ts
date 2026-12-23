@@ -11,6 +11,7 @@ import { Traffic, type Vehicle } from './traffic';
 import { Fight, type FightResult } from './fight';
 import { ShelfGame } from './shelf';
 import { drawMapImage, Hud, type Task, type View } from './hud';
+import { byInput, isTouch, LIGHT, Touch } from './touch';
 
 /** Peliminuuttia per oikea sekunti: 8 h työpäivä on 32 min pelkkää ajoa, kauppakäynnit kuluvat nopeammin. */
 const RATE = 1 / 4;
@@ -30,7 +31,10 @@ async function start() {
 
   // --- näkymä ---
   const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('view') as HTMLCanvasElement, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+  /** Kosketuslaitteella tarkkuus laskee portaittain, jos ruutuja tulee liian harvoin. Hylly on kevyt, joten se piirretään tarkasti. */
+  let sharp = Math.min(devicePixelRatio, LIGHT ? 1.5 : 1.75), slow = 0, frames = 0;
+  const detail = (shop = false) => renderer.setPixelRatio(LIGHT && shop ? Math.min(devicePixelRatio, 2) : sharp);
+  detail();
   renderer.shadowMap.enabled = true;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   const scene = new THREE.Scene();
@@ -40,7 +44,7 @@ async function start() {
   const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 2600);
   const hemi = new THREE.HemisphereLight(0xdcecff, 0x7d8560, 2.0);
   const sun = new THREE.DirectionalLight(0xfff1d8, 3.2);
-  sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.06;
+  sun.castShadow = true; sun.shadow.mapSize.set(LIGHT ? 1024 : 2048, LIGHT ? 1024 : 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.06;
   Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, near: 1, far: 420 });
   scene.add(hemi, sun, sun.target);
   const city = buildCity(map);
@@ -68,7 +72,7 @@ async function start() {
   hudRoot.append(document.getElementById('screen')!); // aloitus- ja raporttiruutu päällimmäiseksi
   const sound = new Sound();
   shop.onSound = (k) => sound.fx(k);
-  hud.onSound = () => hud.sound(sound.toggle()); hud.sound(sound.on);
+  hud.onSound = () => hud.sound(sound.toggle()); hud.sound(sound.level);
   const traffic = new Traffic(map); scene.add(traffic.group);
   /** Kolarin jälkeen hetken rauhaa, ettei samasta autosta synny uutta haastetta. */
   let crashT = 0, crash: { v: Vehicle; t: number } | null = null, fights = 0, wins = 0;
@@ -96,7 +100,7 @@ async function start() {
   };
   shop.onPenalty = (m) => { clock += m; };
   shop.onDone = (res) => {
-    const { quality, minutes } = res, t = tasks[target]; day.leave(t, res, clock); t.done = true; t.cond = quality; t.saved = res.saved; mode = 'drive'; hud.shop(false); renderer.domElement.style.cursor = '';
+    const { quality, minutes } = res, t = tasks[target]; day.leave(t, res, clock); t.done = true; t.cond = quality; t.saved = res.saved; mode = 'drive'; hud.shop(false); detail(); renderer.domElement.style.cursor = '';
     const nx = tasks.findIndex((t) => !t.done);
     if (nx < 0) {
       const back = tasks.findIndex((t) => t.again);
@@ -124,7 +128,7 @@ async function start() {
   const startPos = { x: 219, z: -1293 }; // Porin kauppatori
 
   const goal = () => (toCharger ? { x: toCharger.sx, z: toCharger.sz, name: `⚡ ${toCharger.name}, ${toCharger.kw} kW` } : { x: tasks[target].store.sx, z: tasks[target].store.sz, name: tasks[target].store.name });
-  const setTarget = (i: number) => { if (!tasks[i] || (tasks[i].done && !tasks[i].again)) return; target = i; toCharger = null; applyGoal(); };
+  const setTarget = (i: number) => { if (!tasks[i] || (tasks[i].done && !tasks[i].again)) return; target = i; toCharger = null; hud.list(false); applyGoal(); };
   const applyGoal = () => { const g = goal(); map.setGoal(g.x, g.z); beacon.position.set(g.x, 0, g.z); routeT = 0; };
   /** Pikalaturit ensin, lähin edellä. */
   const chargers = () => { const key = (c: Charger) => (c.kw >= 50 ? 0 : 1e6) + Math.hypot(c.sx - car.x, c.sz - car.z); return [...map.chargers].sort((a, b) => key(a) - key(b)); };
@@ -139,7 +143,7 @@ async function start() {
     hud.toast('Akussa on 38 %. Kaikkiin kauppoihin ei ehkä pääse ilman latausta.', 5000);
   }
   function report() {
-    mode = 'report'; sound.fx('fanfare'); shop.stop(); fight.abort(); hud.fight(false); hud.shop(false); hud.show(false);
+    mode = 'report'; sound.fx('fanfare'); shop.stop(); fight.abort(); hud.fight(false); hud.shop(false); hud.show(false); detail();
     const done = tasks.filter((t) => t.done).length, over = Math.max(0, Math.round(clock - END));
     if (day.busy) day.freeCharger('Ajoit muualle');
     const mood = tasks.reduce((a, t) => a + (t.mood ?? 0), 0);
@@ -150,12 +154,13 @@ async function start() {
       <dt>Ajettu</dt><dd>${car.km.toFixed(1).replace('.', ',')} km</dd><dt>Ladattu</dt><dd>${Math.round(charged)} kWh</dd><dt>Kolhut</dt><dd>${car.bumps}</dd>${fights ? `<dt>Tappelut voitettu</dt><dd>${wins} / ${fights}</dd>` : ''}${day.log.map((l) => `<dt>${l.title}</dt><dd>${l.result}</dd>`).join('')}</dl><button>Uusi työpäivä</button></div>`);
     bindStart();
   }
-  const bindStart = () => { const b = document.querySelector<HTMLButtonElement>('#screen button')!; b.onclick = () => { b.blur(); newDay(); }; b.focus(); };
+  const bindStart = () => { const b = document.querySelector<HTMLButtonElement>('#screen button')!; b.onclick = () => { b.blur(); if (isTouch()) fullscreen(); newDay(); }; b.focus(); };
 
   hud.screen(`<div class="card"><h1>Hyllyt kuntoon, Pori!</h1>
     <p>Olet Hartwallin myynninedistäjä. Viisi kauppaa odottaa, kello käy ja akku on vajaa. Ehditkö kiertää kaikki ennen neljää?</p>
-    <dl><dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Aja (myös nuolinäppäimet)</dd><dt><kbd>Väli</kbd></dt><dd>Käsijarru</dd><dt><kbd>E</kbd></dt><dd>Hoida kauppa tai lataa</dd>
-    <dt><kbd>1</kbd>–<kbd>5</kbd>, <kbd>L</kbd></dt><dd>Navigoi kauppaan tai pikalaturille (L uudelleen: seuraava)</dd><dt><kbd>M</kbd>, <kbd>C</kbd>, <kbd>R</kbd>, <kbd>N</kbd></dt><dd>Kartta, kamera, palauta tielle, äänet</dd></dl><button>Aloita työpäivä</button><p class="fine">Epävirallinen huumoripeli. Ei Hartwallin, Volkswagenin eikä kauppaketjujen tuote. Tarvitset näppäimistön.</p></div>`);
+    <dl class="tp"><dt><b>Vasen peukalo</b></dt><dd>Ohjaa: vedä sivulle</dd><dt><b>Oikea peukalo</b></dt><dd>Kaasu ja jarru. Jarru myös peruuttaa.</dd><dt><b>Keltainen nappi</b></dt><dd>Hoida kauppa tai lataa</dd><dt><b>Kartta</b></dt><dd>Suurenna napauttamalla</dd></dl>
+    <dl class="kb"><dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Aja (myös nuolinäppäimet)</dd><dt><kbd>Väli</kbd></dt><dd>Käsijarru</dd><dt><kbd>E</kbd></dt><dd>Hoida kauppa tai lataa</dd>
+    <dt><kbd>1</kbd>–<kbd>5</kbd>, <kbd>L</kbd></dt><dd>Navigoi kauppaan tai pikalaturille (L uudelleen: seuraava)</dd><dt><kbd>M</kbd>, <kbd>C</kbd>, <kbd>R</kbd>, <kbd>N</kbd></dt><dd>Kartta, kamera, palauta tielle, äänet</dd></dl><button>Aloita työpäivä</button><p class="fine">Epävirallinen huumoripeli. Ei Hartwallin, Volkswagenin eikä kauppaketjujen tuote.</p></div>`);
   bindStart();
 
   // --- ohjaus ---
@@ -165,21 +170,29 @@ async function start() {
     if (mode === 'fight' && fight.phase === 'challenge') { if (e.repeat) e.preventDefault(); if (e.code !== 'KeyN') return; }
     if (/^(Arrow|Space|Tab)/.test(e.code) && mode !== 'title' && mode !== 'report') e.preventDefault();
     if (e.repeat) return;
-    keys.add(e.code);
-    if (mode === 'title' || mode === 'report') return;
-    if (e.code === 'KeyN') { hud.onSound(); return; }
-    if (mode === 'visit') { shop.key(e.code); return; }
-    if (mode === 'fight') { fight.key(e.code, true); return; }
-    if (/^Digit[1-5]$/.test(e.code)) setTarget(Number(e.code[5]) - 1);
-    if (e.code === 'KeyL') { const l = chargers(); toCharger = l[toCharger ? (l.indexOf(toCharger) + 1) % l.length : 0]; applyGoal(); }
-    if (e.code === 'KeyC') cam = (cam + 1) % 3;
-    if (e.code === 'KeyM') { big = !big; if (!big) hud.bigmap(null); }
-    if (e.code === 'KeyR' && mode === 'drive') { car.rescue(); clock += 2; snap = true; hud.toast('Takaisin tielle, 2 min meni.'); }
-    if (e.code === 'KeyE') action();
-    if (e.code === 'Enter' && mode === 'drive' && allDone()) report();
+    press(e.code);
   });
-  addEventListener('keyup', (e) => { keys.delete(e.code); fight.key(e.code, false); });
-  addEventListener('blur', () => { keys.clear(); fight.release(); });
+  const press = (code: string) => {
+    keys.add(code);
+    if (mode === 'title' || mode === 'report') return;
+    if (code === 'KeyN') { hud.onSound(); return; }
+    if (mode === 'visit') { shop.key(code); return; }
+    if (mode === 'fight') { fight.key(code, true); return; }
+    if (/^Digit[1-5]$/.test(code)) setTarget(Number(code[5]) - 1);
+    if (code === 'KeyL') { const l = chargers(); toCharger = l[toCharger ? (l.indexOf(toCharger) + 1) % l.length : 0]; applyGoal(); }
+    if (code === 'KeyC') cam = (cam + 1) % 3;
+    if (code === 'KeyM') { big = !big; if (!big) hud.bigmap(null); }
+    if (code === 'KeyR' && mode === 'drive') { car.rescue(); clock += 2; snap = true; hud.toast('Takaisin tielle, 2 min meni.'); }
+    if (code === 'KeyE') action();
+    if (code === 'Enter' && mode === 'drive' && allDone()) report();
+  };
+  const release = (code: string) => { keys.delete(code); fight.key(code, false); };
+  addEventListener('keyup', (e) => release(e.code));
+  const touch = new Touch(hudRoot, press, release, () => resize());
+  touch.onList = () => hud.list(); hud.onKey = (c) => { press(c); release(c); };
+  addEventListener('blur', () => { touch.clear(); keys.clear(); fight.release(); });
+  /** Android-puhelimessa koko näyttö ja vaakalukitus; Applen laitteissa sama saadaan Koti-valikon kautta. */
+  const fullscreen = () => { if (!/iPhone|iPad|Macintosh/.test(navigator.userAgent) && !document.fullscreenElement) void document.documentElement.requestFullscreen?.().then(() => (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.('landscape')).catch(() => {}); };
   const held = (...c: string[]) => (c.some((k) => keys.has(k)) ? 1 : 0);
 
   /** Kaupat on kierretty, mutta kuormaa voi vielä palata täyttämään. */
@@ -188,7 +201,7 @@ async function start() {
   const chargerHere = () => map.chargers.find((c) => Math.hypot(c.sx - car.x, c.sz - car.z) < 14);
   function enter(i: number) {
     const t = tasks[i], cond = day.condition(t, wear(t, clock)), saved = t.again ? t.saved : undefined;
-    target = i; toCharger = null; mode = 'visit'; big = false; hud.bigmap(null); hud.call(null); hud.shop(true);
+    target = i; toCharger = null; mode = 'visit'; detail(true); big = false; hud.list(false); hud.bigmap(null); hud.call(null); hud.shop(true);
     shop.start(t.store, cond, { ...day.enter(t, clock), saved });
   }
   function charge(c: Charger) { charger = c; mode = 'charge'; sound.fx('plug'); }
@@ -198,11 +211,11 @@ async function start() {
     if (mode !== 'drive' || Math.abs(car.speed) > 1) return;
     const i = storeHere();
     if (i >= 0) {
-      if (tasks[i].again && day.load && clock < day.load.until) { mode = 'wait'; wait = { title: 'Odotat kuormaa', text: `Auto tulee klo ${time(day.load.until)}. Lopeta painamalla E.`, from: clock, until: day.load.until, then: () => { sound.fx('truck'); enter(i); } }; return; }
+      if (tasks[i].again && day.load && clock < day.load.until) { mode = 'wait'; wait = { title: 'Odotat kuormaa', text: `Auto tulee klo ${time(day.load.until)}.`, from: clock, until: day.load.until, then: () => { sound.fx('truck'); enter(i); } }; return; }
       enter(i); return;
     }
     const c = chargerHere();
-    if (c && day.busy?.charger === c) { mode = 'wait'; wait = { title: 'Jonotat laturille', text: `Vapautuu klo ${time(day.busy.until)}. Lopeta painamalla E.`, from: clock, until: day.busy.until, then: () => { day.freeCharger('Odotit vuoroasi'); charge(c); } }; return; }
+    if (c && day.busy?.charger === c) { mode = 'wait'; hud.call(null); wait = { title: 'Jonotat laturille', text: `Vapautuu klo ${time(day.busy.until)}.`, from: clock, until: day.busy.until, then: () => { day.freeCharger('Odotit vuoroasi'); charge(c); } }; return; }
     if (c) charge(c);
   }
 
@@ -211,11 +224,12 @@ async function start() {
   let street = '', limit = 0;
   const camPos = new THREE.Vector3(), look = new THREE.Vector3();
 
+  const stopTip = () => byInput(' Lopeta painamalla E.', '');
   function tick(dt: number) {
     const inp: Input = { throttle: 0, brake: 0, steer: 0, hand: false };
     if (mode === 'drive') {
       inp.throttle = held('KeyW', 'ArrowUp'); inp.brake = held('KeyS', 'ArrowDown'); inp.hand = !!held('Space');
-      inp.steer = held('KeyA', 'ArrowLeft') - held('KeyD', 'ArrowRight');
+      inp.steer = held('KeyA', 'ArrowLeft') - held('KeyD', 'ArrowRight') - touch.steer;
     } else inp.hand = true;
     if (mode === 'title' || mode === 'report') return;
     if (mode === 'fight') { fight.update(dt); return; } // kello ja liikenne seisovat ottelun ajan
@@ -233,11 +247,11 @@ async function start() {
       // ID.4 lataa vaihtovirralla enintään 11 kW ja tasavirralla noin 135 kW; yli 80 % hidastuu.
       const min = RATE * CHARGE_SPEEDUP * dt, kw = (charger.kw <= 22 ? 11 : Math.min(135, charger.kw)) * (car.soc > 0.8 && charger.kw > 22 ? 0.35 : 1);
       const add = Math.min(BATTERY_KWH - car.kwh, (kw * min) / 60); car.kwh += add; charged += add; clock += min;
-      hud.work({ title: `⚡ ${charger.name}`, text: `${Math.round(kw)} kW, akussa ${Math.round(car.soc * 100)} %. Lopeta painamalla E.`, f: car.soc });
+      hud.work({ title: `⚡ ${charger.name}`, text: `${Math.round(kw)} kW, akussa ${Math.round(car.soc * 100)} %.${stopTip()}`, f: car.soc });
       if (car.soc > 0.999) action();
     } else if (mode === 'wait' && wait) {
       clock = Math.min(wait.until, clock + RATE * CHARGE_SPEEDUP * dt);
-      hud.work({ title: wait.title, text: wait.text, f: (clock - wait.from) / Math.max(1, wait.until - wait.from) });
+      hud.work({ title: wait.title, text: wait.text + stopTip(), f: (clock - wait.from) / Math.max(1, wait.until - wait.from) });
       if (clock >= wait.until) { const w = wait; wait = null; mode = 'drive'; w.then(); }
     } else clock += RATE * dt;
     if (mode !== 'charge' && mode !== 'wait') hud.work(null);
@@ -251,7 +265,7 @@ async function start() {
       const c = chargers()[0]; car.place(c.sx, c.sz); car.kwh = 8; warned = 0.1; clock += 60; snap = true;
       hud.toast('Akku loppui. Hinausauto vei laturille, 60 min meni.', 5000);
     }
-    for (const lim of [0.2, 0.1]) if (car.soc < lim && warned > lim) { warned = lim; sound.fx('low'); hud.toast(`Akkua ${Math.round(lim * 100)} %. Paina L, niin navigoin pikalaturille.`, 4500); }
+    for (const lim of [0.2, 0.1]) if (car.soc < lim && warned > lim) { warned = lim; sound.fx('low'); hud.toast(`Akkua ${Math.round(lim * 100)} %. ${byInput('Paina L', 'Napauta Laturi')}, niin navigoin pikalaturille.`, 4500); }
     if (car.soc > 0.25) warned = 1;
   }
 
@@ -264,7 +278,7 @@ async function start() {
       const ch = map.chargers.find((c) => c.kw >= 50 && Math.hypot(c.sx - car.x, c.sz - car.z) < (toCharger === c ? 260 : Math.abs(car.speed) < 1 ? 14 : 0));
       if (ch) {
         const p = map.bay(ch), b = day.occupy(ch, clock, traffic.park(p.car.x, p.car.z, p.yaw));
-        sound.fx('ring'); hud.call({ who: 'Lataussovellus', text: `${ch.name} on varattu. Arvio: vapautuu klo ${time(b.until)}. L näyttää seuraavan laturin.`, go: -1 });
+        sound.fx('ring'); hud.call({ who: 'Lataussovellus', text: `${ch.name} on varattu. Arvio: vapautuu klo ${time(b.until)}. ${byInput('L', 'Laturi-nappi')} näyttää seuraavan laturin.`, go: -1 });
       }
     }
   }
@@ -291,7 +305,7 @@ async function start() {
     }
     model.group.visible = idle || cam !== 2 || mode === 'fight';
     // Aloitus- ja raporttiruudussa auto siirtyy kortin oikealle puolelle
-    if (idle && innerWidth > 900) camera.setViewOffset(innerWidth, innerHeight, -innerWidth * 0.24, 0, innerWidth, innerHeight); else if (camera.view?.enabled) camera.clearViewOffset();
+    if (idle && (innerWidth > 900 || isTouch())) camera.setViewOffset(innerWidth, innerHeight, -innerWidth * 0.24, 0, innerWidth, innerHeight); else if (camera.view?.enabled) camera.clearViewOffset();
     camera.position.copy(camPos);
     if (shake > 0.01) { camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; shake *= Math.exp(-dt * 6); }
     camera.lookAt(look);
@@ -321,6 +335,9 @@ async function start() {
     beacon.visible = line.visible = traffic.group.visible = !idle;
     const near = traffic.list.map((o) => ({ d: Math.hypot(o.x - car.x, o.z - car.z), pan: panOf(o.x, o.z), v: o.v, big: o.kind === 3 })).filter((o) => o.d < 60).sort((a, b) => a.d - b.d);
     sound.frame(mode === 'drive' || mode === 'charge' || mode === 'wait' ? { speed: v, power: car.power, slip: car.slip, soft: car.surface === 'soft' } : null, near, mode === 'charge', mode === 'visit' && !shop.paused ? 'shop' : mode === 'fight' && fight.phase !== 'challenge' ? 'fight' : null);
+    if (document.body.dataset.mode !== mode) document.body.dataset.mode = mode;
+    touch.show(mode === 'drive' ? 'drive' : mode !== 'fight' || !fight.active ? '' : fight.phase === 'fight' ? 'fight' : fight.phase === 'finish' || fight.phase === 'end' ? fight.phase : '');
+    if (mode === 'fight') touch.ready(fight.me.meter >= 100);
     if (mode === 'fight') { beacon.visible = line.visible = false; renderer.render(scene, fight.camera); }
     else if (mode === 'visit') { shop.update(dt); renderer.render(shop.scene, shop.camera); } else renderer.render(scene, camera);
   }
@@ -338,9 +355,16 @@ async function start() {
     line.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); lineMat.side = THREE.DoubleSide;
   }
 
+  /** Mittaa ajon aikana 90 ruudun jaksoja ja keventää kuvaa, kun ruutu vie yli 26 ms. Tauolla, kun musiikkia lasketaan taustalla. */
+  function tune(ms: number) {
+    if (!LIGHT || mode !== 'drive' || ms > 250 || sound.band?.loading) return;
+    slow += ms; if (++frames < 90) return;
+    if (slow / frames > 26) { if (sharp > 1.2) sharp = 1.15; else if (sharp > 0.9) sharp = 0.85; else sun.castShadow = false; detail(); }
+    slow = frames = 0;
+  }
   car.place(startPos.x, startPos.z);
-  renderer.setAnimationLoop((now) => { const dt = Math.min(0.05, Math.max(0.0001, (now - last) / 1000)); last = now; tick(dt); render(dt); });
-  if (import.meta.env.DEV) Object.assign(window, { game: { shop, fight, traffic, sound, car, map, keys, renderer, tick, render, city, get state() { return { mode, clock, target, tasks, cur, charger, toCharger, day, wait }; }, set surprises(s: Surprise[] | undefined) { force = s; }, set clock(c: number) { clock = c; } } });
+  renderer.setAnimationLoop((now) => { const dt = Math.min(0.05, Math.max(0.0001, (now - last) / 1000)); tune(now - last); last = now; if (touch.blocked) { sound.frame(null, [], false, null); return; } tick(dt); render(dt); });
+  if (import.meta.env.DEV) Object.assign(window, { game: { touch, tune, shop, fight, traffic, sound, car, map, keys, renderer, tick, render, city, get state() { return { mode, clock, target, tasks, cur, charger, toCharger, day, wait }; }, set surprises(s: Surprise[] | undefined) { force = s; }, set clock(c: number) { clock = c; } } });
 }
 
 function canvasSky() {
