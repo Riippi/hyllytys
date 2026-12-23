@@ -2,7 +2,7 @@
 
 Selaimessa toimiva 3D-ajopeli: Hartwallin myynninedistäjän työpäivä Porissa. Huumorimielessä omaan käyttöön tehty prototyyppi, ei Hartwallin tai Volkswagenin tuote.
 
-Pelaa selaimessa: https://riippi.github.io/hyllytys/ (tarvitset näppäimistön)
+Pelaa selaimessa: https://moriest.fi/hyllytys/ (tarvitset näppäimistön)
 
 Jokainen vienti `main`-haaraan julkaisee sivun uudelleen (`.github/workflows/pages.yml`).
 
