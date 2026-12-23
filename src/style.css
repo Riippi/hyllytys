@@ -80,6 +80,7 @@ i s { display: block; height: 100%; background: #fff; }
 #fight .card { pointer-events: auto; position: absolute; left: 6vw; top: 50%; transform: translateY(-50%); width: min(480px, 88vw); } #fight .card h1 { font-size: clamp(30px, 4vw, 42px); } #fight .line { font-size: 21px; font-weight: 700; }
 #fight .btns { display: grid; gap: 10px; margin-top: 20px; } #fight .card .alt { background: transparent; color: #fff; border: 2px solid #fff; font-size: 16px; } #fight .card .alt:hover { background: #ffffff22; }
 @media (prefers-reduced-motion: reduce) { #fight .big.go { animation: none; } }
+.card .fine { font-size: 13px; margin: 16px 0 0; }
 /* Yllätykset */
 #call { position: absolute; top: 186px; right: 20px; width: 300px; background: #10161ef0; border-radius: 14px; padding: 13px 16px 11px; box-shadow: 0 8px 24px #0005; }
 #call h2 { font-size: 15px; font-weight: 800; color: #ffe600; } #call p { font-size: 17px; line-height: 1.35; margin: 5px 0 7px; font-weight: 600; } #call span { font-size: 14px; font-weight: 600; } #call kbd { margin-right: 4px; }

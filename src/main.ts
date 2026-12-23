@@ -155,7 +155,7 @@ async function start() {
   hud.screen(`<div class="card"><h1>Hyllyt kuntoon, Pori!</h1>
     <p>Olet Hartwallin myynninedistäjä. Viisi kauppaa odottaa, kello käy ja akku on vajaa. Ehditkö kiertää kaikki ennen neljää?</p>
     <dl><dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Aja (myös nuolinäppäimet)</dd><dt><kbd>Väli</kbd></dt><dd>Käsijarru</dd><dt><kbd>E</kbd></dt><dd>Hoida kauppa tai lataa</dd>
-    <dt><kbd>1</kbd>–<kbd>5</kbd>, <kbd>L</kbd></dt><dd>Navigoi kauppaan tai pikalaturille (L uudelleen: seuraava)</dd><dt><kbd>M</kbd>, <kbd>C</kbd>, <kbd>R</kbd>, <kbd>N</kbd></dt><dd>Kartta, kamera, palauta tielle, äänet</dd></dl><button>Aloita työpäivä</button></div>`);
+    <dt><kbd>1</kbd>–<kbd>5</kbd>, <kbd>L</kbd></dt><dd>Navigoi kauppaan tai pikalaturille (L uudelleen: seuraava)</dd><dt><kbd>M</kbd>, <kbd>C</kbd>, <kbd>R</kbd>, <kbd>N</kbd></dt><dd>Kartta, kamera, palauta tielle, äänet</dd></dl><button>Aloita työpäivä</button><p class="fine">Epävirallinen huumoripeli. Ei Hartwallin, Volkswagenin eikä kauppaketjujen tuote. Tarvitset näppäimistön.</p></div>`);
   bindStart();
 
   // --- ohjaus ---
